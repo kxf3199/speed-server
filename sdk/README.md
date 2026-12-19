@@ -33,7 +33,7 @@ speedteam/
 │   │   ├── decoder.ts                   # Worker 解码器工厂（workerUrl 覆盖）
 │   │   ├── decoder.worker.ts            # SDK 独立 Worker chunk
 │   │   ├── frames.ts                    # /frames 分页请求（并发 ≤ 3）
-│   │   ├── errors.ts                    # ERROR_CATALOG（27 个 SCS-* 码）
+│   │   ├── errors.ts                    # ERROR_CATALOG（v1.0：26 个 SCS-* 码）
 │   │   └── generated.ts                 # 静态信封类型再导出
 │   ├── test/                            # 18 个单测 + golden fixtures
 │   └── examples/e2e.mjs                 # 对真实服务跑 /stream 与 /frames
