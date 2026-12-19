@@ -209,7 +209,7 @@ mod tests {
         let schema = Arc::new(Schema::new_with_metadata(fields, metadata));
         let message = encode_schema_message(&schema).unwrap();
         let error = SchemaHandle::from_ipc(&message).unwrap_err();
-        // v1.0：codec profile 版本不支持归到 CODEC_PROFILE_UNSUPPORTED → SCS-SCHEMA-004。
-        assert_eq!(error.code, ErrorCode::SchemaInvalidColumn);
+        // v0.6：codec profile 版本不支持归到 CODEC_PROFILE_UNSUPPORTED → SCS-SCHEMA-004。
+        assert_eq!(error.code, ErrorCode::CodecProfileUnsupported);
     }
 }

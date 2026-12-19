@@ -27,12 +27,15 @@ impl ErrorLayer {
     }
 }
 
-/// SDK 对外错误码（契约 v1.0 §3.2，共 26 个；`SCS-FRAME-008` 已按 v1.0 决定移除）。
+/// SDK 对外错误码（契约 v0.6 §3.2，共 27 个；`SCS-FRAME-008` 已按 v1.0 决定移除）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ErrorCode {
     SchemaHashMismatch,
     SchemaParseFailed,
     SchemaVersionUnsupported,
+    /// codec profile / CodecId 不受支持（`SCS-SCHEMA-004`，v0.6 固定语义）。
+    CodecProfileUnsupported,
+    /// 列描述非法（`SCS-SCHEMA-005`，v0.6 由 004 顺延，号码不复用）。
     SchemaInvalidColumn,
     FrameBadMagic,
     FrameVersionUnsupported,
@@ -64,7 +67,8 @@ impl ErrorCode {
             Self::SchemaHashMismatch => "SCS-SCHEMA-001",
             Self::SchemaParseFailed => "SCS-SCHEMA-002",
             Self::SchemaVersionUnsupported => "SCS-SCHEMA-003",
-            Self::SchemaInvalidColumn => "SCS-SCHEMA-004",
+            Self::CodecProfileUnsupported => "SCS-SCHEMA-004",
+            Self::SchemaInvalidColumn => "SCS-SCHEMA-005",
             Self::FrameBadMagic => "SCS-FRAME-001",
             Self::FrameVersionUnsupported => "SCS-FRAME-002",
             Self::FrameUnknownType => "SCS-FRAME-003",
@@ -95,6 +99,7 @@ impl ErrorCode {
             Self::SchemaHashMismatch
             | Self::SchemaParseFailed
             | Self::SchemaVersionUnsupported
+            | Self::CodecProfileUnsupported
             | Self::SchemaInvalidColumn => ErrorLayer::Schema,
             Self::FrameBadMagic
             | Self::FrameVersionUnsupported
@@ -139,6 +144,7 @@ impl ErrorCode {
             Self::SchemaHashMismatch => "数据已更新，正在重新同步",
             Self::SchemaParseFailed => "数据格式无法读取，请刷新页面",
             Self::SchemaVersionUnsupported => "当前页面版本过旧，请升级后重试",
+            Self::CodecProfileUnsupported => "数据编码格式不支持，请升级后重试",
             Self::SchemaInvalidColumn => "数据字段异常，请稍后重试",
             Self::FrameBadMagic => "数据通道异常，正在切换备用通道",
             Self::FrameVersionUnsupported => "数据通道异常，正在切换备用通道",
@@ -276,9 +282,9 @@ impl SdkError {
             P::CrcMismatch { .. } => ErrorCode::FrameChecksumMismatch,
             P::InvalidDataRowCount(_) => ErrorCode::FrameRowCountInvalid,
             P::Zstd(_) | P::DecompressLengthMismatch { .. } => ErrorCode::DecodeZstdFailed,
-            P::UnsupportedCodecProfile(_) => ErrorCode::SchemaInvalidColumn,
-            // 未知 codec / rle 保留值属于列定义错误（SCS-SCHEMA-004）。
-            P::UnsupportedCodec { .. } => ErrorCode::SchemaInvalidColumn,
+            // v0.6：CODEC_PROFILE_UNSUPPORTED 固定为 SCS-SCHEMA-004（未知 codec / rle 保留值 / profile 版本）。
+            P::UnsupportedCodecProfile(_) => ErrorCode::CodecProfileUnsupported,
+            P::UnsupportedCodec { .. } => ErrorCode::CodecProfileUnsupported,
             P::MissingCodecMetadata { .. }
             | P::InvalidSchemaVersion
             | P::CodecNotApplicable { .. } => ErrorCode::SchemaInvalidColumn,
@@ -286,6 +292,7 @@ impl SdkError {
                 ErrorCode::SchemaParseFailed
             }
             P::DeltaRangeViolation { .. } => ErrorCode::DecodeArrowFailed,
+            // 列逻辑类型不在白名单：属于列描述非法（SCS-SCHEMA-005）。
             P::UnsupportedLogicalType(_) => ErrorCode::SchemaInvalidColumn,
             P::Arrow(_) | P::Json(_) | P::Utf8(_) => ErrorCode::DecodeArrowFailed,
             P::UncompressedTooLarge(_) | P::UnusedFieldNonZero(_) | P::Body(_) => {
@@ -299,7 +306,7 @@ impl SdkError {
     pub fn from_wire(code: WireErrorCode, detail: impl Into<String>) -> Self {
         let mapped = match code {
             WireErrorCode::ProtocolVersionUnsupported => ErrorCode::FrameVersionUnsupported,
-            WireErrorCode::CodecProfileUnsupported => ErrorCode::SchemaInvalidColumn,
+            WireErrorCode::CodecProfileUnsupported => ErrorCode::CodecProfileUnsupported,
             WireErrorCode::SchemaVersionUnsupported => ErrorCode::SchemaVersionUnsupported,
             WireErrorCode::SchemaHashMismatch => ErrorCode::SchemaHashMismatch,
             WireErrorCode::FrameTooLarge => ErrorCode::FrameIncomplete,
@@ -343,9 +350,9 @@ mod tests {
 
     #[test]
     fn codec_profile_unsupported_is_scs_schema_004() {
-        // v1.0：CODEC_PROFILE_UNSUPPORTED 专指未知 CodecId / RLE 保留值 / profile 版本，映射 004。
+        // v0.6：CODEC_PROFILE_UNSUPPORTED 专指未知 CodecId / RLE 保留值 / profile 版本，固定映射 004。
         let wire = SdkError::from_wire(WireErrorCode::CodecProfileUnsupported, "codec: 4");
-        assert_eq!(wire.code, ErrorCode::SchemaInvalidColumn);
+        assert_eq!(wire.code, ErrorCode::CodecProfileUnsupported);
         assert_eq!(wire.code.as_str(), "SCS-SCHEMA-004");
 
         let version = SdkError::from_protocol(
@@ -353,12 +360,25 @@ mod tests {
             ErrorContext::default(),
         );
         assert_eq!(version.code.as_str(), "SCS-SCHEMA-004");
+        assert_ne!(version.code.as_str(), "SCS-SCHEMA-005");
     }
 
-    const ALL: [ErrorCode; 26] = [
+    #[test]
+    fn invalid_column_description_is_scs_schema_005() {
+        // v0.6：原 004 的「列描述非法」顺延为 005，号码不复用。
+        let error = SdkError::from_protocol(
+            ProtocolError::UnsupportedLogicalType("Interval".to_string()),
+            ErrorContext::default(),
+        );
+        assert_eq!(error.code, ErrorCode::SchemaInvalidColumn);
+        assert_eq!(error.code.as_str(), "SCS-SCHEMA-005");
+    }
+
+    const ALL: [ErrorCode; 27] = [
         ErrorCode::SchemaHashMismatch,
         ErrorCode::SchemaParseFailed,
         ErrorCode::SchemaVersionUnsupported,
+        ErrorCode::CodecProfileUnsupported,
         ErrorCode::SchemaInvalidColumn,
         ErrorCode::FrameBadMagic,
         ErrorCode::FrameVersionUnsupported,
@@ -396,7 +416,7 @@ mod tests {
                 code.layer().prefix()
             );
         }
-        assert_eq!(seen.len(), 26);
+        assert_eq!(seen.len(), 27);
         assert_eq!(
             ALL.iter()
                 .filter(|code| code.retryable())

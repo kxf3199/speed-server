@@ -58,7 +58,7 @@ impl Codec {
 /// codec 数值不合法：SCS-SCHEMA-004（不静默按 plain 解释）。
 fn unsupported_codec(raw: u8) -> SdkError {
     SdkError::new(
-        ErrorCode::SchemaInvalidColumn,
+        ErrorCode::CodecProfileUnsupported,
         format!("unsupported codec id: {raw}"),
     )
 }
@@ -151,7 +151,7 @@ impl CodecProfile {
     pub fn plan_record_batch(&self, sample: &RecordBatch) -> Result<WireProfile, SdkError> {
         if self.version != CODEC_PROFILE_VERSION {
             return Err(SdkError::new(
-                ErrorCode::SchemaVersionUnsupported,
+                ErrorCode::CodecProfileUnsupported,
                 format!("codec_profile_version {} is not supported", self.version),
             ));
         }
@@ -361,14 +361,16 @@ mod tests {
         let error = CodecProfile { version: 1 }
             .plan_record_batch(&sample())
             .unwrap_err();
-        assert_eq!(error.code, ErrorCode::SchemaVersionUnsupported);
+        // v0.6：codec_profile_version 不支持归 004，不再复用 schema 版本码。
+        assert_eq!(error.code, ErrorCode::CodecProfileUnsupported);
+        assert_eq!(error.code.as_str(), "SCS-SCHEMA-004");
     }
 
     #[test]
     fn rejects_rle_and_unknown_numeric_codec_ids() {
         for raw in [4u8, 0, 5, 255] {
             let error = Codec::from_wire_id(raw).unwrap_err();
-            assert_eq!(error.code, ErrorCode::SchemaInvalidColumn);
+            assert_eq!(error.code, ErrorCode::CodecProfileUnsupported);
             assert!(error.detail.contains(&raw.to_string()));
         }
         for raw in [1u8, 2, 3] {
@@ -376,7 +378,7 @@ mod tests {
         }
         assert_eq!(
             Codec::from_id(CodecId::Rle).unwrap_err().code,
-            ErrorCode::SchemaInvalidColumn
+            ErrorCode::CodecProfileUnsupported
         );
     }
 
