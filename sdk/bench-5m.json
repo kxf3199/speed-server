@@ -1,0 +1,59 @@
+{
+  "baseUrl": "http://127.0.0.1:18089",
+  "screens": 20,
+  "durationMs": 2000,
+  "sampledAt": "2026-12-19T17:31:47.403Z",
+  "browserVersion": "157.0.8103.38",
+  "stream": {
+    "status": 200,
+    "firstByteMs": 60.685253,
+    "firstChunkBytes": 1800
+  },
+  "environment": {
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+    "hardwareConcurrency": 5,
+    "deviceMemory": null,
+    "crossOriginIsolated": false,
+    "webglRenderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "rafMedianMs": 16.700000000000045,
+    "refreshHzEstimate": 59.88023952095792
+  },
+  "rounds": [
+    {
+      "frameRows": 500,
+      "firstScreenMs": 183,
+      "navigation": {
+        "domContentLoadedMs": 99.29999999888241,
+        "loadMs": 101.19999999925494,
+        "responseStartMs": 10.599999999627471
+      },
+      "rowSample": "495494494000247000ap-southapirefundbeaut",
+      "frames": 121,
+      "viewportPx": 753,
+      "distancePx": 14000,
+      "p50": 16.699999999999818,
+      "p95": 16.800000000000182,
+      "max": 16.800000000000182,
+      "avgFps": 59.83843622220007,
+      "longFramesOver50ms": 0
+    },
+    {
+      "frameRows": 2000,
+      "firstScreenMs": 175,
+      "navigation": {
+        "domContentLoadedMs": 41.69999999925494,
+        "loadMs": 42,
+        "responseStartMs": 5.900000000372529
+      },
+      "rowSample": "495494494000247000ap-southapirefundbeaut",
+      "frames": 122,
+      "viewportPx": 753,
+      "distancePx": 14000,
+      "p50": 16.699999999999818,
+      "p95": 16.800000000000182,
+      "max": 16.800000000000182,
+      "avgFps": 59.8377753403088,
+      "longFramesOver50ms": 0
+    }
+  ]
+}

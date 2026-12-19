@@ -1228,6 +1228,8 @@ dependencies = [
 name = "speedteam-bench"
 version = "0.1.0"
 dependencies = [
+ "arrow",
+ "parquet",
  "serde",
  "serde_json",
  "speedteam-protocol",
