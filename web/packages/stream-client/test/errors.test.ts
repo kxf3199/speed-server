@@ -55,7 +55,7 @@ test('ERROR_CATALOG 覆盖契约 §3.2 的 27 个码', () => {
   }
 });
 
-test('仅五类错误可重试（契约 §3.3）', () => {
+test('可重试错误集合（ADR v1.4：含连接中断）', () => {
   const retryable = Object.entries(ERROR_CATALOG)
     .filter(([, meta]) => meta.retryable)
     .map(([code]) => code)
@@ -66,7 +66,20 @@ test('仅五类错误可重试（契约 §3.3）', () => {
     'SCS-FRAME-005',
     'SCS-NET-001',
     'SCS-NET-002',
+    'SCS-NET-005',
   ]);
+  // 非可重试：4xx 由运行时按状态码再过滤，协议/版本类硬失败。
+  for (const code of [
+    'SCS-SCHEMA-001',
+    'SCS-SCHEMA-003',
+    'SCS-FRAME-001',
+    'SCS-FRAME-002',
+    'SCS-NET-003',
+    'SCS-NET-004',
+    'SCS-NET-006',
+  ] as const) {
+    assert.equal(ERROR_CATALOG[code].retryable, false, code);
+  }
 });
 
 test('wire 错误码映射到 SCS 目录', () => {

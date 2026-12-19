@@ -162,12 +162,21 @@ test('abort 打开中的会话：SCS-NET-006，不重试也不降级', async () 
   );
 });
 
-test('RetryBudget 每帧 1 次、整表 3 次共享', () => {
+test('RetryBudget：每帧 1 次、整表 3 次共享，按 frameKey 记账', () => {
   const budget = new RetryBudget(1, 3);
   assert.equal(budget.remaining, 3);
-  assert.equal(budget.trySpend(), true);
-  assert.equal(budget.trySpend(), true);
-  assert.equal(budget.trySpend(), true);
-  assert.equal(budget.trySpend(), false);
+  assert.equal(budget.recordRetry('a:0:6'), true);
+  assert.equal(budget.canRetry('a:0:6'), false);
+  assert.equal(budget.recordRetry('a:0:6'), false);
+  assert.equal(budget.recordRetry('b:6:6'), true);
+  assert.equal(budget.recordRetry('c:12:6'), true);
+  assert.equal(budget.recordRetry('d:18:6'), false);
   assert.equal(budget.remaining, 0);
+  assert.equal(budget.exhausted, true);
+  assert.deepEqual(budget.snapshot(), {
+    frameAttempts: { 'a:0:6': 1, 'b:6:6': 1, 'c:12:6': 1 },
+    globalRetries: 3,
+    total: 3,
+    exhausted: true,
+  });
 });
