@@ -7,9 +7,16 @@
  * wire 上的 `ErrorBody.code` 仍是 ADR 的 SCREAMING_SNAKE_CASE，不因 SDK 改名。
  */
 
-import type { ErrorCode as WireErrorCode } from '@speedteam/protocol-ts';
+import type { CodecId, ErrorCode as WireErrorCode } from '@speedteam/protocol-ts';
 
-export type ErrorLayer = 'schema' | 'frame' | 'decode' | 'network' | 'fallback';
+export type ErrorLayer =
+  | 'schema'
+  | 'frame'
+  | 'decode'
+  | 'network'
+  | 'fallback'
+  /** 服务端·流内 ERROR 帧（唯一对外表现）。 */
+  | 'server';
 
 export interface ErrorMeta {
   layer: ErrorLayer;
@@ -47,6 +54,9 @@ export const ERROR_CATALOG = {
   'SCS-FALLBACK-002': { layer: 'fallback', retryable: false, userMessage: '分页加载失败，请重试', recovery: 'none' },
   'SCS-FALLBACK-003': { layer: 'fallback', retryable: false, userMessage: '加载失败，请稍后重试', recovery: 'none' },
   'SCS-FALLBACK-004': { layer: 'fallback', retryable: false, userMessage: '流式加载不可用，请联系管理员', recovery: 'none' },
+  'SCS-SRV-001': { layer: 'server', retryable: false, userMessage: '服务端读取数据失败，请稍后重试', recovery: 'none' },
+  'SCS-SRV-002': { layer: 'server', retryable: false, userMessage: '服务正在重启，请稍后重试', recovery: 'none' },
+  'SCS-SRV-003': { layer: 'server', retryable: false, userMessage: '服务端内部错误，请稍后重试', recovery: 'none' },
 } as const satisfies Record<string, ErrorMeta>;
 
 export type SdkErrorCode = keyof typeof ERROR_CATALOG;
@@ -60,14 +70,16 @@ export interface SdkErrorContext {
   rowOffset?: number;
   httpStatus?: number;
   schemaVersion?: number;
-  /** `SCS-SCHEMA-004`：未知/保留的 CodecId（线上以 detail 文本携带，SDK 解析成字段）。 */
-  codecId?: string;
+  /** `SCS-SCHEMA-004`：命中列的 wire CodecId（含保留值 4 / RLE）。 */
+  codecId?: CodecId;
   /** `SCS-SCHEMA-004`：codec profile 版本。 */
   codecProfileVersion?: number;
   /** `SCS-DECODE-005`：本帧需要的字节数。 */
   requiredBytes?: number;
   /** `SCS-DECODE-005`：释放不可见帧后窗口仍可用的字节数。 */
   availableBytes?: number;
+  /** `SCS-SRV-*`：对应的 wire 码（`DATASET_READ_ERROR` / `SERVER_SHUTDOWN` / `INTERNAL_ERROR`）。 */
+  wireCode?: string;
 }
 
 export class SdkError extends Error {
@@ -75,6 +87,10 @@ export class SdkError extends Error {
   readonly layer: ErrorLayer;
   readonly retryable: boolean;
   readonly context: SdkErrorContext;
+  /** `SCS-SCHEMA-004`：命中列的 CodecId（客户端从 SCHEMA 元数据检出时填）。 */
+  readonly codecId?: CodecId;
+  /** `SCS-SCHEMA-004`：schema 级 codec_profile_version。 */
+  readonly codecProfileVersion?: number;
 
   constructor(code: SdkErrorCode, detail: string, context: SdkErrorContext = {}, cause?: unknown) {
     super(`${code}: ${detail}`);
@@ -83,6 +99,8 @@ export class SdkError extends Error {
     this.layer = ERROR_CATALOG[code].layer;
     this.retryable = ERROR_CATALOG[code].retryable;
     this.context = context;
+    this.codecId = context.codecId;
+    this.codecProfileVersion = context.codecProfileVersion;
     if (cause !== undefined) {
       (this as { cause?: unknown }).cause = cause;
     }
@@ -106,9 +124,10 @@ const WIRE_TO_SDK: Record<WireErrorCode, SdkErrorCode> = {
   FRAME_ORDER_VIOLATION: 'SCS-FRAME-006',
   DECOMPRESS_ERROR: 'SCS-DECODE-001',
   PROTOCOL_ERROR: 'SCS-FRAME-001',
-  DATASET_READ_ERROR: 'SCS-FALLBACK-002',
-  SERVER_SHUTDOWN: 'SCS-NET-005',
-  INTERNAL_ERROR: 'SCS-FALLBACK-002',
+  // 流内 ERROR 帧只有这三种码，各自有独立对外码（不再复用 FALLBACK-002 / NET-005）。
+  DATASET_READ_ERROR: 'SCS-SRV-001',
+  SERVER_SHUTDOWN: 'SCS-SRV-002',
+  INTERNAL_ERROR: 'SCS-SRV-003',
   INVALID_QUERY: 'SCS-NET-002',
   DATASET_NOT_FOUND: 'SCS-NET-002',
   DATASET_UNAVAILABLE: 'SCS-NET-002',
@@ -121,11 +140,30 @@ const WIRE_TO_SDK: Record<WireErrorCode, SdkErrorCode> = {
  * 因此 codec_id / codec_profile_version 以 detail 文本携带（`codec: 4`、
  * `codec_profile_version: 3`），SDK 解析后放进 `SdkError.context` 供业务读取。
  */
+const CODEC_NAME_TO_ID: Record<string, CodecId> = {
+  plain: 1,
+  dictionary: 2,
+  delta: 3,
+  rle: 4,
+};
+
+/** 把 detail 里的 codec 取值（数值或名字）归一成 wire CodecId。 */
+export function parseCodecId(raw: string): CodecId | undefined {
+  const numeric = Number(raw);
+  if (Number.isInteger(numeric) && numeric >= 1 && numeric <= 4) {
+    return numeric as CodecId;
+  }
+  return CODEC_NAME_TO_ID[raw];
+}
+
 function codecContextFromDetail(detail: string): SdkErrorContext {
   const context: SdkErrorContext = {};
-  const codec = /codec:\s*(\S+)/.exec(detail);
+  const codec = /codec(?!_profile_version)[^:\n]*:\s*(\S+)/.exec(detail);
   if (codec !== null) {
-    context.codecId = codec[1];
+    const parsed = parseCodecId(codec[1]);
+    if (parsed !== undefined) {
+      context.codecId = parsed;
+    }
   }
   const profile = /codec_profile_version:\s*(\S+)/.exec(detail);
   if (profile !== null) {
@@ -140,9 +178,12 @@ function codecContextFromDetail(detail: string): SdkErrorContext {
 export function fromWireCode(code: string, detail: string, context: SdkErrorContext = {}): SdkError {
   const mapped = (WIRE_TO_SDK as Record<string, SdkErrorCode | undefined>)[code];
   if (mapped !== undefined) {
-    const merged = mapped === 'SCS-SCHEMA-004'
-      ? { ...codecContextFromDetail(detail), ...context }
-      : context;
+    const merged =
+      mapped === 'SCS-SCHEMA-004'
+        ? { ...codecContextFromDetail(detail), ...context }
+        : mapped.startsWith('SCS-SRV-')
+          ? { ...context, wireCode: code }
+          : context;
     return new SdkError(mapped, `${code}: ${detail}`, merged);
   }
   // 未知 HTTP 状态：统一按服务不可用处理；4xx 由客户端按 status 判为不可重试。

@@ -10,8 +10,8 @@ import {
   toSdkError,
 } from '../src/errors.ts';
 
-test('ERROR_CATALOG 覆盖契约 §3.2（v0.6）的 27 个码', () => {
-  assert.equal(catalogSize(), 27);
+test('ERROR_CATALOG 覆盖契约 §3.2（v0.9）的 30 个码', () => {
+  assert.equal(catalogSize(), 30);
   assert.deepEqual(Object.keys(ERROR_CATALOG).sort(), [
     'SCS-DECODE-001',
     'SCS-DECODE-002',
@@ -40,8 +40,12 @@ test('ERROR_CATALOG 覆盖契约 §3.2（v0.6）的 27 个码', () => {
     'SCS-SCHEMA-003',
     'SCS-SCHEMA-004',
     'SCS-SCHEMA-005',
+    'SCS-SRV-001',
+    'SCS-SRV-002',
+    'SCS-SRV-003',
   ]);
   const prefixByLayer: Record<string, string> = {
+    server: 'SCS-SRV',
     schema: 'SCS-SCHEMA',
     frame: 'SCS-FRAME',
     decode: 'SCS-DECODE',
@@ -85,7 +89,7 @@ test('可重试错误集合（ADR v1.4：含连接中断）', () => {
 test('wire 错误码映射到 SCS 目录', () => {
   assert.equal(fromWireCode('CHECKSUM_MISMATCH', 'bad crc').code, 'SCS-FRAME-005');
   assert.equal(fromWireCode('SCHEMA_VERSION_UNSUPPORTED', 'v9').code, 'SCS-SCHEMA-003');
-  assert.equal(fromWireCode('SERVER_SHUTDOWN', 'bye').code, 'SCS-NET-005');
+  assert.equal(fromWireCode('SERVER_SHUTDOWN', 'bye').code, 'SCS-SRV-002');
   assert.equal(fromWireCode('UNKNOWN_THING', 'x').code, 'SCS-FALLBACK-003');
 });
 
@@ -109,9 +113,9 @@ test('wire 15 个错误码逐一映射到 SCS 目录', () => {
     FRAME_ORDER_VIOLATION: 'SCS-FRAME-006',
     DECOMPRESS_ERROR: 'SCS-DECODE-001',
     PROTOCOL_ERROR: 'SCS-FRAME-001',
-    DATASET_READ_ERROR: 'SCS-FALLBACK-002',
-    SERVER_SHUTDOWN: 'SCS-NET-005',
-    INTERNAL_ERROR: 'SCS-FALLBACK-002',
+    DATASET_READ_ERROR: 'SCS-SRV-001',
+    SERVER_SHUTDOWN: 'SCS-SRV-002',
+    INTERNAL_ERROR: 'SCS-SRV-003',
     INVALID_QUERY: 'SCS-NET-002',
     DATASET_NOT_FOUND: 'SCS-NET-002',
     DATASET_UNAVAILABLE: 'SCS-NET-002',
@@ -122,22 +126,25 @@ test('wire 15 个错误码逐一映射到 SCS 目录', () => {
   assert.equal(Object.keys(expected).length, 15);
 });
 
-test('CODEC_PROFILE_UNSUPPORTED 映射 004 并带 codec_id / codec_profile_version', () => {
+test('CODEC_PROFILE_UNSUPPORTED 映射 004 并带 codecId / codecProfileVersion', () => {
+  // 客户端本地检出：codec 名字归一成 wire CodecId（rle → 4）。
   const codec = fromWireCode('CODEC_PROFILE_UNSUPPORTED', 'unsupported column codec: rle');
   assert.equal(codec.code, 'SCS-SCHEMA-004');
-  assert.equal(codec.context.codecId, 'rle');
+  assert.equal(codec.codecId, 4);
+  assert.equal(codec.codecProfileVersion, undefined);
 
   const profile = fromWireCode('CODEC_PROFILE_UNSUPPORTED', 'unsupported codec_profile_version: 3');
   assert.equal(profile.code, 'SCS-SCHEMA-004');
-  assert.equal(profile.context.codecProfileVersion, 3);
+  assert.equal(profile.codecProfileVersion, 3);
+  assert.equal(profile.codecId, undefined);
 
   // Worker 事件里的结构化字段优先于 detail 文本。
   const structured = fromWireCode('CODEC_PROFILE_UNSUPPORTED', 'x', {
-    codecId: '4',
+    codecId: 4,
     codecProfileVersion: 2,
   });
-  assert.equal(structured.context.codecId, '4');
-  assert.equal(structured.context.codecProfileVersion, 2);
+  assert.equal(structured.codecId, 4);
+  assert.equal(structured.codecProfileVersion, 2);
 });
 
 test('toSdkError 保留 SdkError 与 AbortError 语义', () => {

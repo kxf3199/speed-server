@@ -19,7 +19,7 @@ import type {
 } from '@speedteam/decode-worker';
 
 import { createArrowDecoder, type ArrowDecoder, type DecodeDegradedInfo } from './decoder.ts';
-import { SdkError, fromWireCode, toSdkError } from './errors.ts';
+import { SdkError, fromWireCode, toSdkError, parseCodecId } from './errors.ts';
 import { FrameStreamParser, type StreamFrame } from './frameStream.ts';
 import { fetchFramesPage, type FramesPage } from './frames.ts';
 import {
@@ -612,8 +612,9 @@ class StreamSessionImpl implements StreamSession {
         this.pendingDecodes = Math.max(0, this.pendingDecodes - 1);
         const pending = this.takeInFlight(event.frameKey, undefined);
         this.failedFrameKey = pending?.key ?? event.frameKey ?? null;
+        const codecId = event.codecId === undefined ? undefined : parseCodecId(String(event.codecId));
         const context = {
-          ...(event.codecId === undefined ? {} : { codecId: event.codecId }),
+          ...(codecId === undefined ? {} : { codecId }),
           ...(event.codecProfileVersion === undefined
             ? {}
             : { codecProfileVersion: event.codecProfileVersion }),

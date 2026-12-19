@@ -98,6 +98,7 @@ export function codecFromMetadata(metadata: Map<string, string> | undefined): Co
       'CODEC_PROFILE_UNSUPPORTED',
       `unsupported column codec: ${codec}`,
       false,
+      // 客户端本地检出：带命中列的 codec 取值（数值或名字，SDK 侧归一到 CodecId）。
       { codecId: codec },
     );
   }

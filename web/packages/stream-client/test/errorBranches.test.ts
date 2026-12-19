@@ -156,12 +156,13 @@ function errorStream(code: string, detail: string): Uint8Array {
   return out;
 }
 
-test('服务端 ERROR 帧 → 硬失败码 + detail（不开流即终止）', async () => {
+test('服务端 ERROR 帧 → 硬失败码 + detail（仅服务端可下发的三种码）', async () => {
+  // 总则：ERROR 帧只下发 DATASET_READ_ERROR / SERVER_SHUTDOWN / INTERNAL_ERROR，
+  // 其余码都是客户端本地检出（见下方本地注入用例）。
   const cases: Array<[string, string, string]> = [
-    ['PROTOCOL_ERROR', 'SCS-FRAME-001', 'wire-proto'],
-    ['PROTOCOL_VERSION_UNSUPPORTED', 'SCS-FRAME-002', 'wire-version'],
-    ['DATASET_READ_ERROR', 'SCS-FALLBACK-002', 'wire-read'],
-    ['INTERNAL_ERROR', 'SCS-FALLBACK-002', 'wire-internal'],
+    ['DATASET_READ_ERROR', 'SCS-SRV-001', 'wire-read'],
+    ['INTERNAL_ERROR', 'SCS-SRV-003', 'wire-internal'],
+    ['SERVER_SHUTDOWN', 'SCS-SRV-002', 'wire-shutdown'],
   ];
   for (const [wire, expected, detail] of cases) {
     await withFetch(
@@ -180,8 +181,6 @@ test('服务端 ERROR 帧 → 硬失败码 + detail（不开流即终止）', as
 
 test('可重试 ERROR 帧 → 切分页并保留对外码与 detail', async () => {
   const cases: Array<[string, string]> = [
-    ['DECOMPRESS_ERROR', 'SCS-DECODE-001'],
-    ['SERVER_SHUTDOWN', 'SCS-NET-005'],
     ['INVALID_QUERY', 'SCS-NET-002'],
     // 运维态：运维下掉数据集 / 单帧超限，走真实 ERROR 帧回放。
     ['DATASET_NOT_FOUND', 'SCS-NET-002'],
