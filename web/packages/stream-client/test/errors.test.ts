@@ -89,6 +89,30 @@ test('wire 错误码映射到 SCS 目录', () => {
   assert.equal(fromWireCode('UNKNOWN_THING', 'x').code, 'SCS-FALLBACK-003');
 });
 
+test('wire 15 个错误码逐一映射到 SCS 目录', () => {
+  const expected: Record<string, string> = {
+    PROTOCOL_VERSION_UNSUPPORTED: 'SCS-FRAME-002',
+    CODEC_PROFILE_UNSUPPORTED: 'SCS-SCHEMA-003',
+    SCHEMA_VERSION_UNSUPPORTED: 'SCS-SCHEMA-003',
+    SCHEMA_HASH_MISMATCH: 'SCS-SCHEMA-001',
+    FRAME_TOO_LARGE: 'SCS-FRAME-004',
+    CHECKSUM_MISMATCH: 'SCS-FRAME-005',
+    FRAME_ORDER_VIOLATION: 'SCS-FRAME-006',
+    DECOMPRESS_ERROR: 'SCS-DECODE-001',
+    PROTOCOL_ERROR: 'SCS-FRAME-001',
+    DATASET_READ_ERROR: 'SCS-FALLBACK-002',
+    SERVER_SHUTDOWN: 'SCS-NET-005',
+    INTERNAL_ERROR: 'SCS-FALLBACK-002',
+    INVALID_QUERY: 'SCS-NET-002',
+    DATASET_NOT_FOUND: 'SCS-NET-002',
+    DATASET_UNAVAILABLE: 'SCS-NET-002',
+  };
+  for (const [wire, sdk] of Object.entries(expected)) {
+    assert.equal(fromWireCode(wire, 'detail').code, sdk, wire);
+  }
+  assert.equal(Object.keys(expected).length, 15);
+});
+
 test('toSdkError 保留 SdkError 与 AbortError 语义', () => {
   const original = new SdkError('SCS-SCHEMA-003', 'upgrade required');
   assert.equal(toSdkError(original), original);
