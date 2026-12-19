@@ -549,6 +549,17 @@ mod tests {
     }
 
     #[test]
+    fn missing_schema_without_cache_is_dictionary_missing() {
+        // 响应省略 SCHEMA，调用方也没有可用 schema message：无法建字典 → SCS-DECODE-003。
+        let bytes = frames_body(0, 10, false);
+        let stream = parse_frames_response(&bytes, None).unwrap();
+        assert!(stream.schema.is_none());
+        let error = stream.decode_record_batch(&[]).unwrap_err();
+        assert_eq!(error.code, ErrorCode::DecodeDictionaryMissing);
+        assert_eq!(error.code.as_str(), "SCS-DECODE-003");
+    }
+
+    #[test]
     fn empty_range_returns_end_only() {
         let logical = Arc::new(Schema::new(vec![Field::new("id", DataType::Int32, true)]));
         let batch = RecordBatch::try_new(

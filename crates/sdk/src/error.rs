@@ -27,7 +27,7 @@ impl ErrorLayer {
     }
 }
 
-/// SDK 对外错误码（契约 v0.2 §3.2，共 27 个）。
+/// SDK 对外错误码（契约 v1.0 §3.2，共 26 个；`SCS-FRAME-008` 已按 v1.0 决定移除）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ErrorCode {
     SchemaHashMismatch,
@@ -41,7 +41,6 @@ pub enum ErrorCode {
     FrameChecksumMismatch,
     FrameOrderViolation,
     FrameRowCountInvalid,
-    FrameIdleTimeout,
     DecodeZstdFailed,
     DecodeArrowFailed,
     DecodeDictionaryMissing,
@@ -73,7 +72,6 @@ impl ErrorCode {
             Self::FrameChecksumMismatch => "SCS-FRAME-005",
             Self::FrameOrderViolation => "SCS-FRAME-006",
             Self::FrameRowCountInvalid => "SCS-FRAME-007",
-            Self::FrameIdleTimeout => "SCS-FRAME-008",
             Self::DecodeZstdFailed => "SCS-DECODE-001",
             Self::DecodeArrowFailed => "SCS-DECODE-002",
             Self::DecodeDictionaryMissing => "SCS-DECODE-003",
@@ -104,8 +102,7 @@ impl ErrorCode {
             | Self::FrameIncomplete
             | Self::FrameChecksumMismatch
             | Self::FrameOrderViolation
-            | Self::FrameRowCountInvalid
-            | Self::FrameIdleTimeout => ErrorLayer::Frame,
+            | Self::FrameRowCountInvalid => ErrorLayer::Frame,
             Self::DecodeZstdFailed
             | Self::DecodeArrowFailed
             | Self::DecodeDictionaryMissing
@@ -150,7 +147,6 @@ impl ErrorCode {
             Self::FrameChecksumMismatch => "数据校验失败，正在重试",
             Self::FrameOrderViolation => "数据顺序异常，正在重新同步",
             Self::FrameRowCountInvalid => "分帧参数异常，请联系管理员",
-            Self::FrameIdleTimeout => "连接长时间无响应，正在恢复",
             Self::DecodeZstdFailed => "数据解压失败，正在重试",
             Self::DecodeArrowFailed => "数据解析失败，正在切换备用通道",
             Self::DecodeDictionaryMissing => "数据字典缺失，正在重新同步",
@@ -174,7 +170,7 @@ impl ErrorCode {
         match self {
             Self::FrameRowCountInvalid => 500,
             Self::NetHttpStatus => 502,
-            Self::NetFirstFrameTimeout | Self::NetStreamClosed | Self::FrameIdleTimeout => 504,
+            Self::NetFirstFrameTimeout | Self::NetStreamClosed => 504,
             _ => 500,
         }
     }
@@ -263,7 +259,6 @@ impl SdkError {
                 | ErrorCode::FrameBadMagic
                 | ErrorCode::FrameVersionUnsupported
                 | ErrorCode::FrameUnknownType
-                | ErrorCode::FrameIdleTimeout
                 | ErrorCode::NetAborted
         )
     }
@@ -281,7 +276,7 @@ impl SdkError {
             P::CrcMismatch { .. } => ErrorCode::FrameChecksumMismatch,
             P::InvalidDataRowCount(_) => ErrorCode::FrameRowCountInvalid,
             P::Zstd(_) | P::DecompressLengthMismatch { .. } => ErrorCode::DecodeZstdFailed,
-            P::UnsupportedCodecProfile(_) => ErrorCode::SchemaVersionUnsupported,
+            P::UnsupportedCodecProfile(_) => ErrorCode::SchemaInvalidColumn,
             // 未知 codec / rle 保留值属于列定义错误（SCS-SCHEMA-004）。
             P::UnsupportedCodec { .. } => ErrorCode::SchemaInvalidColumn,
             P::MissingCodecMetadata { .. }
@@ -304,7 +299,7 @@ impl SdkError {
     pub fn from_wire(code: WireErrorCode, detail: impl Into<String>) -> Self {
         let mapped = match code {
             WireErrorCode::ProtocolVersionUnsupported => ErrorCode::FrameVersionUnsupported,
-            WireErrorCode::CodecProfileUnsupported => ErrorCode::SchemaVersionUnsupported,
+            WireErrorCode::CodecProfileUnsupported => ErrorCode::SchemaInvalidColumn,
             WireErrorCode::SchemaVersionUnsupported => ErrorCode::SchemaVersionUnsupported,
             WireErrorCode::SchemaHashMismatch => ErrorCode::SchemaHashMismatch,
             WireErrorCode::FrameTooLarge => ErrorCode::FrameIncomplete,
@@ -335,7 +330,32 @@ impl std::error::Error for SdkError {}
 mod tests {
     use super::*;
 
-    const ALL: [ErrorCode; 27] = [
+    #[test]
+    fn unknown_frame_type_from_protocol_is_scs_frame_003() {
+        // 协议层解析到未知帧类型（reserved 之外的非法值）时，SDK 对外固定为 SCS-FRAME-003。
+        let error = SdkError::from_protocol(
+            ProtocolError::InvalidFrameType(9),
+            ErrorContext::default(),
+        );
+        assert_eq!(error.code, ErrorCode::FrameUnknownType);
+        assert_eq!(error.code.as_str(), "SCS-FRAME-003");
+    }
+
+    #[test]
+    fn codec_profile_unsupported_is_scs_schema_004() {
+        // v1.0：CODEC_PROFILE_UNSUPPORTED 专指未知 CodecId / RLE 保留值 / profile 版本，映射 004。
+        let wire = SdkError::from_wire(WireErrorCode::CodecProfileUnsupported, "codec: 4");
+        assert_eq!(wire.code, ErrorCode::SchemaInvalidColumn);
+        assert_eq!(wire.code.as_str(), "SCS-SCHEMA-004");
+
+        let version = SdkError::from_protocol(
+            ProtocolError::UnsupportedCodecProfile(3),
+            ErrorContext::default(),
+        );
+        assert_eq!(version.code.as_str(), "SCS-SCHEMA-004");
+    }
+
+    const ALL: [ErrorCode; 26] = [
         ErrorCode::SchemaHashMismatch,
         ErrorCode::SchemaParseFailed,
         ErrorCode::SchemaVersionUnsupported,
@@ -347,7 +367,6 @@ mod tests {
         ErrorCode::FrameChecksumMismatch,
         ErrorCode::FrameOrderViolation,
         ErrorCode::FrameRowCountInvalid,
-        ErrorCode::FrameIdleTimeout,
         ErrorCode::DecodeZstdFailed,
         ErrorCode::DecodeArrowFailed,
         ErrorCode::DecodeDictionaryMissing,
@@ -377,7 +396,7 @@ mod tests {
                 code.layer().prefix()
             );
         }
-        assert_eq!(seen.len(), 27);
+        assert_eq!(seen.len(), 26);
         assert_eq!(
             ALL.iter()
                 .filter(|code| code.retryable())
