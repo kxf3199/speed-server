@@ -281,9 +281,9 @@ impl SdkError {
             P::CrcMismatch { .. } => ErrorCode::FrameChecksumMismatch,
             P::InvalidDataRowCount(_) => ErrorCode::FrameRowCountInvalid,
             P::Zstd(_) | P::DecompressLengthMismatch { .. } => ErrorCode::DecodeZstdFailed,
-            P::UnsupportedCodecProfile(_) | P::UnsupportedCodec { .. } => {
-                ErrorCode::SchemaVersionUnsupported
-            }
+            P::UnsupportedCodecProfile(_) => ErrorCode::SchemaVersionUnsupported,
+            // 未知 codec / rle 保留值属于列定义错误（SCS-SCHEMA-004）。
+            P::UnsupportedCodec { .. } => ErrorCode::SchemaInvalidColumn,
             P::MissingCodecMetadata { .. }
             | P::InvalidSchemaVersion
             | P::CodecNotApplicable { .. } => ErrorCode::SchemaInvalidColumn,
