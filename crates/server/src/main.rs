@@ -15,6 +15,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let table_stream_enabled = config.table_stream_enabled;
 
     let state = AppState::new(config)?;
+    let shutdown_tx = state.shutdown_sender();
     let stats = state.registry.stats();
 
     let listener = tokio::net::TcpListener::bind(bind).await?;
@@ -28,7 +29,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     );
 
     axum::serve(listener, build_router(state))
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            // 先通知活跃流写 END(server_shutdown)，再停止接收新连接。
+            let _ = shutdown_tx.send(true);
+        })
         .await?;
 
     tracing::info!("speedteam-server stopped");
@@ -44,7 +49,7 @@ fn init_tracing() {
         .init();
 }
 
-/// SIGTERM / SIGINT 触发优雅停机；流内 `SERVER_SHUTDOWN` 帧随 v1.1 接入。
+/// SIGTERM / SIGINT 触发优雅停机；活跃流由 `AppState.shutdown` 收尾。
 async fn shutdown_signal() {
     let ctrl_c = async {
         tokio::signal::ctrl_c()

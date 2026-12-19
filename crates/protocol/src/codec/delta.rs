@@ -8,8 +8,6 @@
 //!
 //! 空行写 0 且不更新基准；空值由 validity 位图表达。
 
-use std::sync::Arc;
-
 use arrow::array::{Array, ArrayRef, Int64Array};
 use arrow::compute::cast;
 use arrow::datatypes::{DataType, TimeUnit};
@@ -158,9 +156,7 @@ pub fn encode(array: &ArrayRef) -> Result<EncodedColumn, ProtocolError> {
     }
 
     let array = cast(&Int64Array::from(encoded), &data_type)?;
-    Ok(EncodedColumn {
-        array: Arc::from(array),
-    })
+    Ok(EncodedColumn { array })
 }
 
 /// 解码侧前缀和还原（bench / 单测；前端 Worker 用 Number 做同样的事）。
@@ -195,7 +191,7 @@ pub fn restore(array: &ArrayRef) -> Result<ArrayRef, ProtocolError> {
         restored.push(Some(acc));
     }
 
-    Ok(Arc::from(cast(&Int64Array::from(restored), &data_type)?))
+    Ok(cast(&Int64Array::from(restored), &data_type)?)
 }
 
 #[cfg(test)]
@@ -204,6 +200,7 @@ mod tests {
     use arrow::array::{
         Array, Date32Array, Int32Array, TimestampMicrosecondArray, TimestampMillisecondArray,
     };
+    use std::sync::Arc;
 
     fn values_i32(array: &ArrayRef) -> Vec<Option<i32>> {
         let array = array.as_any().downcast_ref::<Int32Array>().unwrap();

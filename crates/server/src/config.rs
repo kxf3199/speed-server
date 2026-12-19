@@ -13,11 +13,13 @@ pub const ENV_FRAME_ROWS: &str = "SPEEDTEAM_FRAME_ROWS";
 pub const ENV_FIRST_FRAME_ROWS: &str = "SPEEDTEAM_FIRST_FRAME_ROWS";
 pub const ENV_HEARTBEAT_INTERVAL: &str = "SPEEDTEAM_HEARTBEAT_INTERVAL";
 pub const ENV_STREAM_WRITE_TIMEOUT: &str = "SPEEDTEAM_STREAM_WRITE_TIMEOUT";
+pub const ENV_SAMPLE_ROWS: &str = "SPEEDTEAM_SAMPLE_ROWS";
 
 const DEFAULT_BIND: &str = "0.0.0.0:8088";
 const DEFAULT_DATA_ROOT: &str = "/srv/speedteam/fixtures";
 const DEFAULT_HEARTBEAT_SECS: u64 = 10;
 const DEFAULT_WRITE_TIMEOUT_SECS: u64 = 300;
+const DEFAULT_SAMPLE_ROWS: usize = 2_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerConfig {
@@ -25,12 +27,14 @@ pub struct ServerConfig {
     pub data_root: PathBuf,
     /// 对应预留开关 `table_stream.enabled`。
     pub table_stream_enabled: bool,
-    /// 会话级固定帧行数（[500, 4000]）。
-    pub frame_rows: usize,
+    /// 会话级固定帧行数覆盖；`None` 表示未设置，由规划器估算。
+    pub frame_rows: Option<usize>,
     /// `/stream` 首帧行数，定稿口径为固定 1,000。
     pub first_frame_rows: usize,
     pub heartbeat_interval: Duration,
     pub stream_write_timeout: Duration,
+    /// codec 判定样本行数。
+    pub sample_rows: usize,
 }
 
 impl ServerConfig {
@@ -62,14 +66,15 @@ impl ServerConfig {
         };
 
         let frame_rows = match lookup(ENV_FRAME_ROWS) {
-            None => speedteam_dataset::DEFAULT_FRAME_ROWS,
-            Some(raw) => raw
-                .parse::<usize>()
-                .map_err(|_| ConfigError::InvalidValue {
-                    key: ENV_FRAME_ROWS,
-                    value: raw.clone(),
-                    expected: "500..=4000",
-                })?,
+            None => None,
+            Some(raw) => Some(
+                raw.parse::<usize>()
+                    .map_err(|_| ConfigError::InvalidValue {
+                        key: ENV_FRAME_ROWS,
+                        value: raw.clone(),
+                        expected: "500..=4000",
+                    })?,
+            ),
         };
         FramePlanner::new(frame_rows)?;
 
@@ -100,6 +105,26 @@ impl ServerConfig {
             ENV_STREAM_WRITE_TIMEOUT,
             DEFAULT_WRITE_TIMEOUT_SECS,
         )?;
+        let sample_rows = match lookup(ENV_SAMPLE_ROWS) {
+            None => DEFAULT_SAMPLE_ROWS,
+            Some(raw) => {
+                let rows = raw
+                    .parse::<usize>()
+                    .map_err(|_| ConfigError::InvalidValue {
+                        key: ENV_SAMPLE_ROWS,
+                        value: raw.clone(),
+                        expected: "> 0",
+                    })?;
+                if rows == 0 {
+                    return Err(ConfigError::InvalidValue {
+                        key: ENV_SAMPLE_ROWS,
+                        value: raw,
+                        expected: "> 0",
+                    });
+                }
+                rows
+            }
+        };
 
         Ok(Self {
             bind,
@@ -109,6 +134,7 @@ impl ServerConfig {
             first_frame_rows,
             heartbeat_interval,
             stream_write_timeout,
+            sample_rows,
         })
     }
 
@@ -117,10 +143,11 @@ impl ServerConfig {
             bind: "127.0.0.1:0".parse().expect("valid test bind address"),
             data_root: data_root.to_path_buf(),
             table_stream_enabled: true,
-            frame_rows: speedteam_dataset::DEFAULT_FRAME_ROWS,
+            frame_rows: None,
             first_frame_rows: FIRST_FRAME_ROWS,
             heartbeat_interval: Duration::from_secs(10),
             stream_write_timeout: Duration::from_secs(300),
+            sample_rows: DEFAULT_SAMPLE_ROWS,
         }
     }
 }
@@ -192,7 +219,7 @@ mod tests {
         assert_eq!(config.bind.port(), 8088);
         assert_eq!(config.data_root, PathBuf::from("/srv/speedteam/fixtures"));
         assert!(config.table_stream_enabled);
-        assert_eq!(config.frame_rows, 2_000);
+        assert_eq!(config.frame_rows, None);
         assert_eq!(config.first_frame_rows, 1_000);
         assert_eq!(config.heartbeat_interval, Duration::from_secs(10));
         assert_eq!(config.stream_write_timeout, Duration::from_secs(300));
@@ -207,14 +234,16 @@ mod tests {
             (ENV_FRAME_ROWS, "500"),
             (ENV_HEARTBEAT_INTERVAL, "5s"),
             (ENV_STREAM_WRITE_TIMEOUT, "120"),
+            (ENV_SAMPLE_ROWS, "1000"),
         ]))
         .unwrap();
         assert_eq!(config.bind, "127.0.0.1:9000".parse().unwrap());
         assert_eq!(config.data_root, PathBuf::from("/tmp/fixtures"));
         assert!(!config.table_stream_enabled);
-        assert_eq!(config.frame_rows, 500);
+        assert_eq!(config.frame_rows, Some(500));
         assert_eq!(config.heartbeat_interval, Duration::from_secs(5));
         assert_eq!(config.stream_write_timeout, Duration::from_secs(120));
+        assert_eq!(config.sample_rows, 1_000);
     }
 
     #[test]
@@ -236,6 +265,7 @@ mod tests {
             (ENV_TABLE_STREAM_ENABLED, "maybe"),
             (ENV_FRAME_ROWS, "abc"),
             (ENV_HEARTBEAT_INTERVAL, "0s"),
+            (ENV_SAMPLE_ROWS, "0"),
         ] {
             let err = ServerConfig::from_lookup(lookup(&[(key, value)])).unwrap_err();
             assert!(matches!(err, ConfigError::InvalidValue { .. }));

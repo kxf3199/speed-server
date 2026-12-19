@@ -1,6 +1,6 @@
-//! `crates/dataset`：只读数据访问与分帧规划。
+//! `crates/dataset`：只读数据访问与会话级分帧规划。
 //!
-//! 依赖方向：`dataset → protocol`（当前骨架仅使用 Arrow，不依赖 server）。
+//! 依赖方向：`dataset → arrow`（不依赖 `protocol` / `server`）。
 //! 本 crate 不做编码、不做分帧写出、不认识 HTTP。
 
 pub mod parquet_source;
@@ -12,8 +12,9 @@ use std::path::PathBuf;
 
 pub use parquet_source::ParquetSource;
 pub use planner::{
-    frame_cache_key, FramePlan, FramePlanner, FrameSpan, PlannerError, DEFAULT_FRAME_ROWS,
-    FIRST_FRAME_ROWS, MAX_FRAME_ROWS, MIN_FRAME_ROWS,
+    frame_cache_key, validate_frame_rows, FramePlan, FramePlanner, FrameSpan, PlannerError,
+    SessionPlan, DEFAULT_FRAME_ROWS, FIRST_FRAME_ROWS, FRAME_ROWS_PRESETS, MAX_FRAME_ROWS,
+    MIN_FRAME_ROWS, TARGET_MAX_BYTES, TARGET_MIN_BYTES,
 };
 pub use registry::{DatasetRegistry, RegistryStats};
 pub use source::DatasetSource;

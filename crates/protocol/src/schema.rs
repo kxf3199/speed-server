@@ -603,7 +603,7 @@ mod tests {
         field = field.with_metadata(Metadata::new().with(CODEC_METADATA_KEY, "rle"));
         let schema = Schema::new(vec![field]);
         assert!(matches!(
-            codec_id_from_field(&schema.field(0)).unwrap_err(),
+            codec_id_from_field(schema.field(0)).unwrap_err(),
             ProtocolError::UnsupportedCodec { value, .. } if value == "rle"
         ));
     }
