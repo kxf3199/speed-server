@@ -1,7 +1,8 @@
 # Speedteam 表格流式浏览工程
 
-ADR-0001 v1.3.1（已冻结）的 Rust + pnpm 落地。当前完成 **M1（协议冻结）与 M2 后端**
-（`/stream`、`/frames`、帧写出器、会话级帧行数与优雅停机）；前端解码与表格渲染属 M3。
+ADR-0001 v1.3.1（已冻结）的 Rust + pnpm 落地。当前完成 **M1（协议冻结）、M2 后端**
+（`/stream`、`/frames`、帧写出器、会话级帧行数与优雅停机）与 **M3 前端**
+（decode-worker、虚拟滚动表格、只读 codec 面板、`/frames` 跳转与降级）。
 
 ## 目录
 
@@ -16,6 +17,9 @@ speedteam/
 │   ├── server/                     # 健康检查、/stream、/frames、帧写出器
 │   └── bench/                      # 帧层微基准骨架
 ├── web/packages/protocol-ts/       # 生成类型 + 手写 wire/view 类型 + 常量一致性测试
+├── web/packages/decode-worker/     # CRC32 / Zstd / Arrow IPC / 字典与 delta 还原
+├── web/packages/table/             # frameStore（±3 帧）、虚拟滚动、预取、DataTableGrid
+├── web/apps/web/                   # Vue 3 + Vite：/stream 客户端、/frames 降级、只读 stats 面板
 ├── scripts/                        # gen-protocol.sh、netem.sh
 ├── deploy/                         # Nginx / systemd / 环境变量示例
 └── .github/workflows/ci.yml        # fmt / clippy / test / 生成物零 diff / typecheck / TS test
@@ -34,6 +38,8 @@ speedteam/
 pnpm install
 bash scripts/gen-protocol.sh
 git diff --exit-code -- web/packages/protocol-ts/src/generated
+
+pnpm --filter @speedteam/protocol-ts build   # 前端其它包按 dist 解析协议类型
 
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
@@ -54,6 +60,20 @@ curl -s localhost:8088/healthz
 curl -s localhost:8088/readyz
 ```
 
+前端（Vite 代理 `/api` 到后端，避免 CORS）：
+
+```bash
+# 开发
+pnpm --filter @speedteam/web dev        # http://localhost:5173
+
+# 构建 + 预览（生产静态产物）
+pnpm --filter @speedteam/web build
+pnpm --filter @speedteam/web preview    # http://localhost:18089
+```
+
+`web/apps/web/vite.config.ts` 中 `server.proxy` / `preview.proxy` 默认指向
+`http://127.0.0.1:18088`；改后端端口时同步修改。
+
 ```bash
 cargo build --release -p speedteam-server
 sudo install -m 0644 deploy/systemd/speedteam-server.service /etc/systemd/system/
@@ -64,7 +84,7 @@ sudo cp deploy/nginx/speedteam.conf /etc/nginx/conf.d/speedteam.conf
 网络条件：`sudo scripts/netem.sh apply a eth0`（100 Mbps/30 ms）、
 `sudo scripts/netem.sh apply b eth0`（10 Mbps/100 ms）、`sudo scripts/netem.sh clear eth0`。
 
-## 已实现（M1 + M2 后端）
+## 已实现（M1 + M2 + M3）
 
 | 能力 | 位置 | 关键点 |
 | --- | --- | --- |
@@ -82,6 +102,11 @@ sudo cp deploy/nginx/speedteam.conf /etc/nginx/conf.d/speedteam.conf
 | 会话规划 | `dataset::planner` | 请求值 > `SPEEDTEAM_FRAME_ROWS` > 按列宽估算；估算优先吸附 500/1000/2000/4000，夹在 [500, 4000] |
 | 心跳 / 停机 | `server::stream::heartbeat` + `main` | 10 s 无 DATA 发 HEARTBEAT（best-effort）；SIGTERM 置 watch 信号，活跃流 END(`server_shutdown`) |
 | 流内错误 | `server::stream` | 读失败 → `DATASET_READ_ERROR`；编码断言失败 → `INTERNAL_ERROR`；ERROR 后关闭，不发 END |
+| decode-worker | `web/packages/decode-worker` | 主线程只解 36 B 头 + 12 B 前缀；Worker 内 CRC32 → fzstd → Arrow IPC；字典立即物化为 `utf8`；delta 前缀和还原为 `Float64Array`；`schema-ready` 携带 codec/rule/stats |
+| 帧缓存 | `web/packages/table/src/frameStore.ts` | `frameKey = hash:rowOffset:rowCount`；`frameAtRow` 强制 hash 前缀过滤；窗口 ±3 帧、最多 7 帧；`retainedBytes` 可观测 |
+| 虚拟滚动 | `web/packages/table` | `DataTableGrid.vue` + `virtualScroll.ts`；只渲染窗口行；行号/列类型表头；`rowProvider` 由父级按帧取值 |
+| 流客户端 | `web/apps/web/src/api` | 单请求 chunked；增量解帧与 MAGIC 重对齐；单响应内 `frameIndex` 连续；首帧 5 s 超时；断流保留 schema 重开一次；`/frames` 跳转与降级 |
+| 只读面板 | `web/apps/web/src/components/TableViewSettings.vue` | codec/rule/ndv/monotonic/run/sample_rows 全部来自 SCHEMA stats；`stats_len=0` 显示「未采样」；展示 schema_hash 前 8 位与会话帧行数 |
 
 > schema message 段 = 单条 Arrow IPC schema message（含 IPC continuation + metadata length），
 > 不含 SCHEMA 载荷外层的 4 B `schema_msg_len`。
@@ -110,12 +135,18 @@ GET /api/v2/datasets/{dataset}/frames?offset=0[&frame_rows=500..4000]
 
 ```bash
 cargo test --workspace     # 132 项（含 11 项 M2 端到端）
-pnpm -r --if-present test  # 3 项（生成常量）
+pnpm -r --if-present test  # 34 项（协议常量 3 + decode-worker 14 + table 13 + 流解析 4）
 ```
 
 M2 端到端覆盖：整段流的 SCHEMA/DATA/END 顺序、`frameIndex` 连续、`rowOffset` 首尾相接、
 首帧 1,000、请求帧行数会话内固定、默认 `/frames` 2,000、hash 命中省略 SCHEMA、越界偏移只发 END、
 空数据集、400/404/409/503、编码失败 ERROR 帧、SIGTERM 时 END(`server_shutdown`)。
+
+M3 覆盖：CRC32 标准向量与分段一致、12 B 前缀布局、delta 32/64 位还原（null 与 2^53 边界）、
+SCHEMA + stats 解析（`stats_len=0` 与 codec/rule 映射）、真实 5,000 行 golden 帧流端到端解码
+（SCHEMA → 2 DATA → END、delta/plain/dictionary 三列取值）、CRC/前缀 hash/保留帧三类错误、
+帧缓存 hash 前缀过滤与 ±3 帧淘汰、虚拟窗口裁剪、单元格格式化、1 字节切片与 MAGIC 重对齐、
+单响应 `frameIndex` 连续性。
 
 ## 边界与已知偏差
 
@@ -126,13 +157,17 @@ M2 端到端覆盖：整段流的 SCHEMA/DATA/END 顺序、`frameIndex` 连续�
 3. **写超时**：`SPEEDTEAM_STREAM_WRITE_TIMEOUT` 已解析，但 chunked body 的 socket 写阻塞未做
    300 s 主动超时（依赖客户端断开与 hyper 背压）；慢消费者指标留待 M4。
 4. **MAX_PAYLOAD_BYTES**：协议固定 8 MiB，`SPEEDTEAM_MAX_PAYLOAD_BYTES` 尚未做成运行时配置。
-5. **前端未做**：decode-worker（`frameCodec.ts` / `recordBatch.ts`）、`packages/table`、`apps/web`
-   与「连续渲染 20 屏」的浏览器验收属 M3；当前 M2 验收以服务端帧序列与 HTTP 契约替代。
-6. **codec 范围**：M2 最低要求仅 plain，本实现按 profile v2 输出 dictionary/delta（M3 能力提前落地）。
+5. **前端范围**：`/api/v1` JSON 最终兜底未接线（M5）；页面固定数据集 `sales`，无数据集切换 UI；
+   数字字典列展开为 `Float64Array`，`LargeUtf8`/`Binary`/`Decimal`/`Float16` 只保留 `raw` 缓冲渲染；
+   未做 WASM 解码对照（M4）。
+6. **codec 范围**：M2 最低要求仅 plain，本实现按 profile v2 输出 dictionary/delta；
+   前端三条 codec 解码路径均已覆盖，`rle` 仍为保留值。
 7. **bench**：仅覆盖帧头/前缀/CRC/整帧拼装；payload 与 codec 吞吐属 M4。
 
 ## 数据与部署
 
 - 数据集为只读 Parquet，启动时扫描 `SPEEDTEAM_DATA_ROOT` 下 `*.parquet`。
 - `/healthz` 只看进程存活；`/readyz` 要求至少一个数据集且全部 `row_count > 0`。
+- 前端产物在 `web/apps/web/dist`，由静态服务器托管并把 `/api` 反向代理到后端；
+  生产环境用 Nginx 同时托管静态文件与 `/api/v2/datasets/`（配置见 `deploy/nginx/speedteam.conf`）。
 - Nginx 配置关闭 buffering/gzip、chunked 直通、300s 超时；systemd 以只读数据目录运行。
