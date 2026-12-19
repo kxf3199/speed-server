@@ -1,0 +1,126 @@
+/**
+ * 统一错误目录（契约 §3.2，共 27 个 SCS-* 码）。
+ *
+ * wire 上的 `ErrorBody.code` 仍是 ADR 的 SCREAMING_SNAKE_CASE，不因 SDK 改名。
+ */
+
+import type { ErrorCode as WireErrorCode } from '@speedteam/protocol-ts';
+
+export type ErrorLayer = 'schema' | 'frame' | 'decode' | 'network' | 'fallback';
+
+export interface ErrorMeta {
+  layer: ErrorLayer;
+  retryable: boolean;
+  userMessage: string;
+  /** 默认自动恢复动作（文档口径，不是运行时调度）。 */
+  recovery: 'retry' | 'degrade' | 'rebuild' | 'release' | 'none';
+}
+
+export const ERROR_CATALOG = {
+  'SCS-SCHEMA-001': { layer: 'schema', retryable: false, userMessage: '数据已更新，正在重新同步', recovery: 'rebuild' },
+  'SCS-SCHEMA-002': { layer: 'schema', retryable: false, userMessage: '数据格式无法读取，请刷新页面', recovery: 'degrade' },
+  'SCS-SCHEMA-003': { layer: 'schema', retryable: false, userMessage: '当前页面版本过旧，请升级后重试', recovery: 'none' },
+  'SCS-SCHEMA-004': { layer: 'schema', retryable: false, userMessage: '数据字段异常，请稍后重试', recovery: 'degrade' },
+  'SCS-FRAME-001': { layer: 'frame', retryable: false, userMessage: '数据通道异常，正在切换备用通道', recovery: 'degrade' },
+  'SCS-FRAME-002': { layer: 'frame', retryable: false, userMessage: '数据通道异常，正在切换备用通道', recovery: 'degrade' },
+  'SCS-FRAME-003': { layer: 'frame', retryable: false, userMessage: '收到未知数据块，已跳过', recovery: 'degrade' },
+  'SCS-FRAME-004': { layer: 'frame', retryable: true, userMessage: '数据块不完整，正在重试', recovery: 'retry' },
+  'SCS-FRAME-005': { layer: 'frame', retryable: true, userMessage: '数据校验失败，正在重试', recovery: 'retry' },
+  'SCS-FRAME-006': { layer: 'frame', retryable: false, userMessage: '数据顺序异常，正在重新同步', recovery: 'degrade' },
+  'SCS-FRAME-007': { layer: 'frame', retryable: false, userMessage: '分帧参数异常，请联系管理员', recovery: 'none' },
+  'SCS-FRAME-008': { layer: 'frame', retryable: false, userMessage: '连接长时间无响应，正在恢复', recovery: 'degrade' },
+  'SCS-DECODE-001': { layer: 'decode', retryable: true, userMessage: '数据解压失败，正在重试', recovery: 'retry' },
+  'SCS-DECODE-002': { layer: 'decode', retryable: false, userMessage: '数据解析失败，正在切换备用通道', recovery: 'degrade' },
+  'SCS-DECODE-003': { layer: 'decode', retryable: false, userMessage: '数据字典缺失，正在重新同步', recovery: 'rebuild' },
+  'SCS-DECODE-004': { layer: 'decode', retryable: false, userMessage: '后台解码不可用，正在切换备用通道', recovery: 'degrade' },
+  'SCS-DECODE-005': { layer: 'decode', retryable: false, userMessage: '数据量超出内存预算，已释放历史帧', recovery: 'release' },
+  'SCS-NET-001': { layer: 'network', retryable: true, userMessage: '网络连接失败，请检查网络', recovery: 'retry' },
+  'SCS-NET-002': { layer: 'network', retryable: true, userMessage: '服务暂时不可用，请稍后重试', recovery: 'retry' },
+  'SCS-NET-003': { layer: 'network', retryable: false, userMessage: '服务返回格式异常，已切换备用通道', recovery: 'degrade' },
+  'SCS-NET-004': { layer: 'network', retryable: false, userMessage: '加载超时，已切换分页模式', recovery: 'degrade' },
+  'SCS-NET-005': { layer: 'network', retryable: false, userMessage: '连接中断，正在恢复', recovery: 'degrade' },
+  'SCS-NET-006': { layer: 'network', retryable: false, userMessage: '已取消加载', recovery: 'none' },
+  'SCS-FALLBACK-001': { layer: 'fallback', retryable: false, userMessage: '当前浏览器不支持流式加载，已切换兼容模式', recovery: 'degrade' },
+  'SCS-FALLBACK-002': { layer: 'fallback', retryable: false, userMessage: '分页加载失败，请重试', recovery: 'none' },
+  'SCS-FALLBACK-003': { layer: 'fallback', retryable: false, userMessage: '加载失败，请稍后重试', recovery: 'none' },
+  'SCS-FALLBACK-004': { layer: 'fallback', retryable: false, userMessage: '流式加载不可用，请联系管理员', recovery: 'none' },
+} as const satisfies Record<string, ErrorMeta>;
+
+export type SdkErrorCode = keyof typeof ERROR_CATALOG;
+
+export function isSdkErrorCode(value: string): value is SdkErrorCode {
+  return Object.prototype.hasOwnProperty.call(ERROR_CATALOG, value);
+}
+
+export interface SdkErrorContext {
+  frameIndex?: number;
+  rowOffset?: number;
+  httpStatus?: number;
+  schemaVersion?: number;
+}
+
+export class SdkError extends Error {
+  readonly code: SdkErrorCode;
+  readonly layer: ErrorLayer;
+  readonly retryable: boolean;
+  readonly context: SdkErrorContext;
+
+  constructor(code: SdkErrorCode, detail: string, context: SdkErrorContext = {}, cause?: unknown) {
+    super(`${code}: ${detail}`);
+    this.name = 'SdkError';
+    this.code = code;
+    this.layer = ERROR_CATALOG[code].layer;
+    this.retryable = ERROR_CATALOG[code].retryable;
+    this.context = context;
+    if (cause !== undefined) {
+      (this as { cause?: unknown }).cause = cause;
+    }
+  }
+
+  get userMessage(): string {
+    return ERROR_CATALOG[this.code].userMessage;
+  }
+}
+
+/** ADR wire 错误码 → SCS 码（ERROR 帧与开流前 HTTP 错误体）。 */
+const WIRE_TO_SDK: Record<WireErrorCode, SdkErrorCode> = {
+  PROTOCOL_VERSION_UNSUPPORTED: 'SCS-FRAME-002',
+  CODEC_PROFILE_UNSUPPORTED: 'SCS-SCHEMA-003',
+  SCHEMA_VERSION_UNSUPPORTED: 'SCS-SCHEMA-003',
+  SCHEMA_HASH_MISMATCH: 'SCS-SCHEMA-001',
+  FRAME_TOO_LARGE: 'SCS-FRAME-004',
+  CHECKSUM_MISMATCH: 'SCS-FRAME-005',
+  FRAME_ORDER_VIOLATION: 'SCS-FRAME-006',
+  DECOMPRESS_ERROR: 'SCS-DECODE-001',
+  PROTOCOL_ERROR: 'SCS-FRAME-001',
+  DATASET_READ_ERROR: 'SCS-FALLBACK-002',
+  SERVER_SHUTDOWN: 'SCS-NET-005',
+  INTERNAL_ERROR: 'SCS-FALLBACK-002',
+  INVALID_QUERY: 'SCS-NET-002',
+  DATASET_NOT_FOUND: 'SCS-NET-002',
+  DATASET_UNAVAILABLE: 'SCS-NET-002',
+};
+
+export function fromWireCode(code: string, detail: string, context: SdkErrorContext = {}): SdkError {
+  const mapped = (WIRE_TO_SDK as Record<string, SdkErrorCode | undefined>)[code];
+  return new SdkError(mapped ?? 'SCS-FALLBACK-003', `${code}: ${detail}`, context);
+}
+
+/** 未知异常统一映射为 SCS-FALLBACK-003，保留 cause。 */
+export function toSdkError(error: unknown): SdkError {
+  if (error instanceof SdkError) {
+    return error;
+  }
+  if (error instanceof DOMException && error.name === 'AbortError') {
+    return new SdkError('SCS-NET-006', error.message, {}, error);
+  }
+  if (error instanceof Error) {
+    return new SdkError('SCS-FALLBACK-003', error.message, {}, error);
+  }
+  return new SdkError('SCS-FALLBACK-003', String(error), {}, error);
+}
+
+/** 错误码目录与契约条目数一致性由测试保证。 */
+export function catalogSize(): number {
+  return Object.keys(ERROR_CATALOG).length;
+}
