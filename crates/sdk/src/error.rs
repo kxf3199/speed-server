@@ -30,13 +30,13 @@ impl ErrorLayer {
     }
 }
 
-/// SDK 对外错误码（契约 v0.6 §3.2，共 27 个；`SCS-FRAME-008` 已按 v1.0 决定移除）。
+/// SDK 对外错误码（契约 v1.0 §3.2，共 30 个；`SCS-FRAME-008` 已移除，见 `sdk/MIGRATION.md`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ErrorCode {
     SchemaHashMismatch,
     SchemaParseFailed,
     SchemaVersionUnsupported,
-    /// codec profile / CodecId 不受支持（`SCS-SCHEMA-004`，v0.6 固定语义）。
+    /// codec profile / CodecId 不受支持（`SCS-SCHEMA-004`，契约 v1.0 固定语义）。
     CodecProfileUnsupported,
     /// 列描述非法（`SCS-SCHEMA-005`，v0.6 由 004 顺延，号码不复用）。
     SchemaInvalidColumn,

@@ -21,6 +21,9 @@ const ENV_ZSTD_STEADY_LEVEL: &str = "SPEEDTEAM_ZSTD_STEADY_LEVEL";
 // ADR-0001 v1.6：阻塞池 2、并发流上限 8。
 const DEFAULT_BLOCKING_THREADS: usize = 2;
 const DEFAULT_MAX_CONCURRENT_STREAMS: usize = 8;
+/// 带宽受限模式（steady=L19）下的固定配套：阻塞池 4、并发 4。
+const BANDWIDTH_BLOCKING_THREADS: usize = 4;
+const BANDWIDTH_MAX_CONCURRENT_STREAMS: usize = 4;
 
 const DEFAULT_BIND: &str = "0.0.0.0:8088";
 const DEFAULT_DATA_ROOT: &str = "/srv/speedteam/fixtures";
@@ -141,15 +144,17 @@ impl ServerConfig {
             }
         };
 
-        // ADR v1.5 §8.2：阻塞池大小、并发流上限、Zstd 分级（回退 L6 时两级都设 6）。
+        // ADR v1.6 §8.2：阻塞池大小、并发流上限、Zstd 分级（回退 L6 时两级都设 6）。
+        let blocking_raw = lookup(ENV_BLOCKING_THREADS);
+        let concurrency_raw = lookup(ENV_MAX_CONCURRENT_STREAMS);
         let blocking_threads = parse_range(
-            lookup(ENV_BLOCKING_THREADS),
+            blocking_raw.clone(),
             ENV_BLOCKING_THREADS,
             DEFAULT_BLOCKING_THREADS,
             1..=64,
         )?;
         let max_concurrent_streams = parse_range(
-            lookup(ENV_MAX_CONCURRENT_STREAMS),
+            concurrency_raw.clone(),
             ENV_MAX_CONCURRENT_STREAMS,
             DEFAULT_MAX_CONCURRENT_STREAMS,
             1..=64,
@@ -168,6 +173,15 @@ impl ServerConfig {
             speedteam_protocol::ZSTD_LEVEL as usize,
             1..=22,
         )? as i32;
+
+        // 带宽受限模式必须成对生效：steady=19 时阻塞池 4、并发 4，避免静默的不匹配组合。
+        let (blocking_threads, max_concurrent_streams) = resolve_bandwidth_mode(
+            zstd_steady_level,
+            blocking_threads,
+            max_concurrent_streams,
+            blocking_raw.is_some(),
+            concurrency_raw.is_some(),
+        );
 
         Ok(Self {
             bind,
@@ -227,6 +241,31 @@ fn parse_bool(raw: &str) -> Option<bool> {
 
 /// 接受纯秒数或 `10s` / `300s` 形式。
 /// 解析并校验整数区间。
+/// 带宽受限模式（`STEADY_LEVEL=19`）自动配套：阻塞池 4 线程、并发流 4。
+///
+/// 显式设置了不同值时打印告警并覆盖，避免「开了 L19 但并发 8、阻塞池 2」的静默组合。
+fn resolve_bandwidth_mode(
+    steady_level: i32,
+    blocking_threads: usize,
+    max_concurrent_streams: usize,
+    blocking_explicit: bool,
+    concurrency_explicit: bool,
+) -> (usize, usize) {
+    if steady_level != speedteam_protocol::ZSTD_LEVEL_BULK {
+        return (blocking_threads, max_concurrent_streams);
+    }
+    if (blocking_explicit && blocking_threads != BANDWIDTH_BLOCKING_THREADS)
+        || (concurrency_explicit && max_concurrent_streams != BANDWIDTH_MAX_CONCURRENT_STREAMS)
+    {
+        tracing::warn!(
+            blocking_threads,
+            max_concurrent_streams,
+            "steady_level=19 需要阻塞池 4 / 并发 4，已忽略显式配置"
+        );
+    }
+    (BANDWIDTH_BLOCKING_THREADS, BANDWIDTH_MAX_CONCURRENT_STREAMS)
+}
+
 fn parse_range(
     raw: Option<String>,
     key: &'static str,
@@ -282,6 +321,16 @@ fn parse_secs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bandwidth_mode_forces_four_and_four() {
+        // steady=19 时无论显式配置如何，都收敛到 4/4。
+        assert_eq!(resolve_bandwidth_mode(19, 2, 8, false, false), (4, 4));
+        assert_eq!(resolve_bandwidth_mode(19, 8, 8, true, true), (4, 4));
+        // 非 19 时保持原值。
+        assert_eq!(resolve_bandwidth_mode(6, 2, 8, false, false), (2, 8));
+        assert_eq!(resolve_bandwidth_mode(6, 3, 5, true, true), (3, 5));
+    }
 
     fn lookup(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
         let owned: Vec<(String, String)> = pairs

@@ -2,6 +2,7 @@
 
 - 日期：2026-12-20
 - 口径：**ADR-0001 v1.6** §3.5.3 / §3.7 / §7.5 / §8.2；**体积门槛 65%**（50% 转 v4 备选）
+- 契约：`SDK需求与接口契约_v1.0.md`（已冻结，§7.5 正式留档引用本文件，§7.6 环境偏差见 §八）
 - 默认配置：全 **L6**（`SPEEDTEAM_ZSTD_STEADY_LEVEL=6`，分级默认关闭）、**并发 8**（`SPEEDTEAM_MAX_CONCURRENT_STREAMS=8`）、
   **阻塞池 2**（`SPEEDTEAM_BLOCKING_THREADS=2`）
 - 原始数据：[bench-stream-v3-l6-final.json](bench-stream-v3-l6-final.json)（正式留档）、
@@ -9,7 +10,7 @@
   分级对照 [bench-stream-v3.json](bench-stream-v3.json) 与 [bench-stream-v3-fallback-l6.json](bench-stream-v3-fallback-l6.json)
 - 复现：`scripts/bench-stream-volume.mjs`、`scripts/bench-5m-net.mjs`、`crates/bench/src/bin/opt_report.rs`
 
-## 一、结论：三项指标全部通过，冻结
+## 一、结论：按 65% 门槛通过（非基线下实测，有保留）
 
 | 指标 | 门槛 | 实测（5 轮） | 判定 |
 | --- | --- | --- | --- |
@@ -22,6 +23,11 @@
 
 50% 目标本期不追：分级（前 3 帧 L6 + L19）实测 53.32%，纯 L19 也只有 51.09%，
 缺口在浮点列编码，转 v4 备选（见 §七）。
+
+**保留意见（§7.6 环境偏差）**：以上数值来自本机小规格环境（Chrome 157、无 GPU、5 vCPU、
+CDP 模拟限速而非真 netem、60 Hz 封顶），**不等于 §8 验收基线的结果**；
+对外发布前必须在 8 vCPU / 16 GB + Chrome 131 + 真 GPU 的 §8 环境重跑本文件 §九 的三条命令。
+「通过」仅指在本机口径下达到 65% 门槛，不代表全环境无保留达标。
 
 ## 二、正式留档数据（L6 默认，5 轮）
 
@@ -60,6 +66,17 @@ fps 下限 59.34 高于 55 门槛。
 | --- | --- | --- | --- | --- | --- | --- |
 | P95 ms | 36.90 | 41.02 | 36.39 | 33.84 | 37.83 | **41.02** |
 
+### 三档体积分别留档（不混算）
+
+| 档位 | 配置 | 字节（41,000 行） | 占 gzip | 补帧间隔 P95 | 原始数据 |
+| --- | --- | --- | --- | --- | --- |
+| **l6（默认）** | bootstrap=6、steady=6 | 1,920,492 | **60.60%** | 41.02 ms | `bench-stream-v3-l6-final.json` |
+| **l6+l19（分级）** | bootstrap=6、steady=19 | 1,689,804 | **53.32%** | 130.3 ms | `bench-stream-v3.json` |
+| **l19（纯）** | bootstrap=19、steady=19 | 1,619,256 | **51.09%** | 133.3 ms | `bench-stream-v3-l19.json` |
+
+三档各自 5 轮、字节 5 轮完全相同；gzip 基线同为 3,169,172 B（41,000 行）。
+l19 纯档连前 3 帧也走 L19，首屏会受影响，仅作体积上限参考，不推荐上线。
+
 ### 单帧编码耗时（4,000 行 × 30 列，5 vCPU，离线同链路）
 
 | 级别 | P50 | P95 | 字节（4 万行 10 帧） | 用途 |
@@ -96,8 +113,10 @@ fps 下限 59.34 高于 55 门槛。
 | `/frames` | 请求默认 2,000，Zstd 固定 L6 |
 | Zstd | `/stream` 前 3 帧 L6、第 4 帧起 `STEADY_LEVEL`；**默认 6，分级关闭**；`SPEEDTEAM_ZSTD_{BOOTSTRAP,STEADY}_LEVEL` 覆盖 |
 | 字典键宽 | 样本基数 ≤127 → Int8、≤32,767 → Int16、其余 Int32；原生 Arrow `Dictionary<K,T>`，每帧自包含（`isDelta=false`）；声明宽度与帧承载同源，超基数报 INTERNAL_ERROR |
+| async reactor | **固定 2 线程**（`worker_threads(2)`）；压缩一律在 `spawn_blocking` 执行，不在 reactor 内同步跑 |
 | 阻塞池 | 编码在 `spawn_blocking`；`max_blocking_threads = SPEEDTEAM_BLOCKING_THREADS`（**默认 2**） |
 | 并发上限 | `SPEEDTEAM_MAX_CONCURRENT_STREAMS`（**默认 8**），许可随响应体释放，排队超 5 s 回 503 |
+| 带宽模式联动 | `STEADY_LEVEL=19` 时自动改为阻塞池 4、并发 4；显式配置冲突时启动告警并覆盖（单测覆盖） |
 | 版本 | `CODEC_PROFILE_VERSION=3`、`x-speedteam-codec-profile: v3`、golden 与 worker fixture 重生成 |
 | 未做 | 跨帧字典复用、Int32 收窄、文本前缀 delta（v4 备选，无配置项/开关/代码） |
 
@@ -114,11 +133,11 @@ fps 下限 59.34 高于 55 门槛。
 
 | 项 | 值 |
 | --- | --- |
-| 开启方式 | `SPEEDTEAM_ZSTD_STEADY_LEVEL=19`（前 3 帧仍 L6，保首屏） |
+| 开启方式 | `SPEEDTEAM_ZSTD_STEADY_LEVEL=19`（前 3 帧仍 L6，保首屏）；启动自动配 4 并发 / 4 阻塞线程 |
 | 体积 | 1,689,804 B / 41,000 行 = 53.32%（比默认省 230,688 B，−12.0%） |
 | 编码 P95 | **110.7 ~ 115.9 ms/帧**（4,000 行），吞吐约 34k 行/s |
 | 补帧间隔 P95 | 130.3 ms（默认 41.0 ms） |
-| 并发余量 | 默认 `SPEEDTEAM_MAX_CONCURRENT_STREAMS=8`，但阻塞池只有 2 线程，L19 下实际并行编码为 2；8 路同时进入会产生排队（单帧 100+ ms） |
+| 并发 / 阻塞池 | 自动联动为 **4 / 4**（不再与默认 8 / 2 混用）；显式设成别的值会告警并被覆盖 |
 | 首屏 | 与默认一致（前 3 帧同为 L6）：P50/P95 360/379 ms |
 | 适用 | 带宽受限、可接受单帧 100+ ms 编码与更低并发上限的场景；**不作生产默认** |
 
@@ -147,6 +166,9 @@ Int32→Int16 收窄、文本前缀 delta。
 5. 编码耗时为离线同函数测量（`build_frame_batch + Arrow IPC + zstd`），不含 HTTP 写出与客户端解码。
 6. 50% 目标未达成（当前 60.60%），本留档以 65% 门槛判定通过，差额已在 §七 列明触发条件。
 7. 并发 8 / 阻塞池 2 只做了单流测量，未压 8 路并发；并发上限的排队行为（5 s 超时回 503）仅有单测覆盖。
+8. **§7.6 环境偏差（如实）**：Chrome 157（非 131）、无 GPU（SwiftShader）、5 vCPU / 9.8 GiB（非 8 / 16）、
+   无 NET_ADMIN（CDP 模拟而非 netem）、60 Hz（非 144 Hz）。以上任一项都可能导致与 §8 基线不同的结论，
+   对外发布前必须按 §8 复测，不能引用本文件作为验收依据。
 
 ## 九、命令（可复现）
 
@@ -172,6 +194,12 @@ for i in 1 2 3 4 5; do ROWS=4000 OUT=/tmp/net-$i.json DISPLAY=:99 \
   CHROME_PATH=/opt/google/chrome/chrome \
   PLAYWRIGHT_MODULE=/home/trae/.npm/_npx/e41f203b7505f1fb/node_modules/playwright/index.mjs \
   node scripts/bench-5m-net.mjs; done
+
+# 纯 L19 档（bootstrap 与 steady 都为 19，服务端自动配 4 并发 / 4 阻塞线程）
+SPEEDTEAM_ZSTD_BOOTSTRAP_LEVEL=19 SPEEDTEAM_ZSTD_STEADY_LEVEL=19 \
+  SPEEDTEAM_DATA_ROOT=$PWD/fixtures SPEEDTEAM_BIND=0.0.0.0:18088 ./target/release/speedteam-server
+ROWS=41000 ROUNDS=5 GZIP_BASELINE=3169172 \
+  OUT=sdk/bench-stream-v3-l19.json node scripts/bench-stream-volume.mjs
 
 # 编码耗时 P50/P95（逐级别）
 ./target/release/opt-report --path fixtures/sales-5m.parquet --rows 40000 --page 4000 \

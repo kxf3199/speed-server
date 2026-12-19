@@ -2,6 +2,7 @@
 
 > 对照对象：
 > - `SDK需求与接口契约_草案v0.2.md`、`SDK文档骨架_草案v0.2.md`、`需求说明与功能清单.md`（v0.3）
+> - 现行契约已冻结为 `SDK需求与接口契约_v1.0.md`（原 `_草案v0.12`）；下表历史结论以当时草案版本为准
 > - 冻结基线：`ADR-0001-arrow-stream-table-browse.md` v1.3.1（只读）
 > - 现有实现：`crates/protocol`、`crates/server`、`web/packages/protocol-ts`、`web/packages/decode-worker`、`web/apps/web`
 >

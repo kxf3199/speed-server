@@ -9,9 +9,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     init_tracing();
 
     let config = ServerConfig::from_env()?;
-    // ADR v1.5 §8.2：L19 编码在阻塞池执行，池大小可配，避免占满 async reactor。
+    // ADR v1.6 §8.2：async reactor 固定 2 线程；压缩一律在阻塞池执行，不占 reactor。
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
+        .worker_threads(ASYNC_WORKER_THREADS)
         .max_blocking_threads(config.blocking_threads)
         .build()?;
     runtime.block_on(run(config))
@@ -47,6 +48,9 @@ async fn run(config: ServerConfig) -> Result<(), Box<dyn Error>> {
     tracing::info!("speedteam-server stopped");
     Ok(())
 }
+
+/// async reactor 固定 2 线程（ADR v1.6 §8.2）。
+const ASYNC_WORKER_THREADS: usize = 2;
 
 fn init_tracing() {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));

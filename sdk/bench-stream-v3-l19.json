@@ -1,0 +1,189 @@
+{
+  "dataset": "sales",
+  "rows": 41000,
+  "rounds": 5,
+  "frameRowsRequest": null,
+  "measuredAt": "2026-12-19T18:35:43.167Z",
+  "byteMedian": 1619256,
+  "byteP95": 1619256,
+  "ratioOfGzipMedian": 0.5109397659704175,
+  "ratioOfGzipP95": 0.5109397659704175,
+  "frameIntervalP95Max": 133.29310199999986,
+  "roundsDetail": [
+    {
+      "round": 1,
+      "rows": 41000,
+      "frames": 12,
+      "bytes": 1619256,
+      "bytesPerRow": 39.4940487804878,
+      "ttfbMs": 78.962931,
+      "elapsedMs": 1375.162902,
+      "frameRows": [
+        1000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000
+      ],
+      "frameIntervalsMs": {
+        "count": 9,
+        "p50": 120.40280200000007,
+        "p95": 133.29310199999986,
+        "max": 133.29310199999986
+      },
+      "nativeFrames": {
+        "schema": 1,
+        "data": 11,
+        "end": 0,
+        "error": 0,
+        "heartbeat": 0
+      }
+    },
+    {
+      "round": 2,
+      "rows": 41000,
+      "frames": 12,
+      "bytes": 1619256,
+      "bytesPerRow": 39.4940487804878,
+      "ttfbMs": 37.70739299999991,
+      "elapsedMs": 1345.0468439999997,
+      "frameRows": [
+        1000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000
+      ],
+      "frameIntervalsMs": {
+        "count": 9,
+        "p50": 124.98054499999989,
+        "p95": 127.6174490000003,
+        "max": 127.6174490000003
+      },
+      "nativeFrames": {
+        "schema": 1,
+        "data": 11,
+        "end": 0,
+        "error": 0,
+        "heartbeat": 0
+      }
+    },
+    {
+      "round": 3,
+      "rows": 41000,
+      "frames": 12,
+      "bytes": 1619256,
+      "bytesPerRow": 39.4940487804878,
+      "ttfbMs": 34.66541300000017,
+      "elapsedMs": 1343.8409910000005,
+      "frameRows": [
+        1000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000
+      ],
+      "frameIntervalsMs": {
+        "count": 9,
+        "p50": 125.50136300000031,
+        "p95": 130.16895799999975,
+        "max": 130.16895799999975
+      },
+      "nativeFrames": {
+        "schema": 1,
+        "data": 11,
+        "end": 0,
+        "error": 0,
+        "heartbeat": 0
+      }
+    },
+    {
+      "round": 4,
+      "rows": 41000,
+      "frames": 12,
+      "bytes": 1619256,
+      "bytesPerRow": 39.4940487804878,
+      "ttfbMs": 44.98524300000008,
+      "elapsedMs": 1300.5154979999998,
+      "frameRows": [
+        1000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000
+      ],
+      "frameIntervalsMs": {
+        "count": 9,
+        "p50": 119.18354399999953,
+        "p95": 121.58698499999991,
+        "max": 121.58698499999991
+      },
+      "nativeFrames": {
+        "schema": 1,
+        "data": 11,
+        "end": 0,
+        "error": 0,
+        "heartbeat": 0
+      }
+    },
+    {
+      "round": 5,
+      "rows": 41000,
+      "frames": 12,
+      "bytes": 1619256,
+      "bytesPerRow": 39.4940487804878,
+      "ttfbMs": 33.885072999999466,
+      "elapsedMs": 1331.492467,
+      "frameRows": [
+        1000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000,
+        4000
+      ],
+      "frameIntervalsMs": {
+        "count": 9,
+        "p50": 122.01861600000029,
+        "p95": 130.60436200000004,
+        "max": 130.60436200000004
+      },
+      "nativeFrames": {
+        "schema": 1,
+        "data": 11,
+        "end": 0,
+        "error": 0,
+        "heartbeat": 0
+      }
+    }
+  ]
+}

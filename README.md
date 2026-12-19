@@ -1,6 +1,6 @@
 # Speedteam 表格流式浏览工程
 
-ADR-0001 v1.3.1（已冻结）的 Rust + pnpm 落地。当前完成 **M1（协议冻结）、M2 后端**
+ADR-0001 v1.6 与 `SDK需求与接口契约_v1.0.md`（已冻结）的 Rust + pnpm 落地。当前完成 **M1（协议冻结）、M2 后端**
 （`/stream`、`/frames`、帧写出器、会话级帧行数与优雅停机）与 **M3 前端**
 （decode-worker、虚拟滚动表格、只读 codec 面板、`/frames` 跳转与降级）。
 
@@ -24,6 +24,18 @@ speedteam/
 ├── deploy/                         # Nginx / systemd / 环境变量示例
 └── .github/workflows/ci.yml        # fmt / clippy / test / 生成物零 diff / typecheck / TS test
 ```
+
+## 契约冻结（v1.0 §7.4）
+
+以下内容已随契约 v1.0 冻结，改动需版本升级 + 架构师评审，不得随功能迭代顺手修改：
+
+- 36 B 帧头布局与 12 B 载荷前缀（8 B schema_hash + 4 B uncompressed_len）
+- 帧类型 1–5、CRC32 覆盖范围（前缀 + 压缩正文）
+- `from` / `offset` 语义、16 个 SDK 入口
+- 错误码语义（三通道来源、ERROR 帧只承载三码）
+
+实现与冻结项的逐条对应见 [sdk/ERROR-COVERAGE.md](sdk/ERROR-COVERAGE.md) 与
+[sdk/BENCH-PROFILE-V3.md](sdk/BENCH-PROFILE-V3.md)。
 
 ## 环境要求
 
