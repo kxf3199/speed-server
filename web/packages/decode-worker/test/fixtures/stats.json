@@ -1,0 +1,1 @@
+{"stats_version":1,"columns":[{"column_index":0,"ndv_ratio":1.0,"monotonic_ratio":1.0,"run_ratio":0.0,"rule":"r3","sample_rows":2000},{"column_index":1,"ndv_ratio":1.0,"monotonic_ratio":1.0,"run_ratio":0.0,"rule":"r4","sample_rows":2000},{"column_index":2,"ndv_ratio":0.0025,"monotonic_ratio":0.80040020010005,"run_ratio":0.0,"rule":"r2","sample_rows":2000}]}
