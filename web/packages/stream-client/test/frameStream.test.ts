@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
+import { PAYLOAD_PREFIX_LEN } from '@speedteam/protocol-ts';
+import { crc32Parts, payloadPrefixBytes } from '@speedteam/decode-worker';
+
 import { FrameStreamParser } from '../src/frameStream.ts';
 
 const response = new Uint8Array(
@@ -23,6 +26,25 @@ test('golden 响应解出 SCHEMA + DATA + END', () => {
   assert.equal(frames[1].header.frameIndex, 0, 'frame_index 必须从 0 起');
   assert.equal((frames[1].prefix?.uncompressedLen ?? 0) > 0, true);
   assert.equal(frames[2].prefix !== null, true);
+});
+
+test('payload_len 含 12B 前缀，CRC32 覆盖前缀 + 压缩体', () => {
+  const frames = new FrameStreamParser().push(response);
+  for (const frame of frames) {
+    assert.equal(
+      PAYLOAD_PREFIX_LEN + frame.payload.byteLength,
+      frame.header.payloadLen,
+      `frame ${frame.header.frameType} payload_len 应等于 12 B 前缀 + 压缩体`,
+    );
+    if (frame.prefix !== null) {
+      const prefix = payloadPrefixBytes(
+        frame.prefix.schemaHash,
+        frame.prefix.uncompressedLen,
+      );
+      const actual = crc32Parts(prefix, new Uint8Array(frame.payload));
+      assert.equal(actual, frame.header.crc32);
+    }
+  }
 });
 
 test('任意切分的半包/粘包都能还原同样的三帧', () => {

@@ -9,7 +9,7 @@ use speedteam_protocol::{
     build_codec_schema, decode_payload, decode_schema_body, encode_schema_message, plan_profile,
     FrameDecoder, FrameType, ProfileConfig,
 };
-use speed_stream::{FrameHeader, PayloadPrefix, SchemaHandle, FRAME_HEADER_LEN};
+use speed_stream::{FrameHeader, PayloadPrefix, SchemaHandle, FRAME_HEADER_LEN, PAYLOAD_PREFIX_LEN};
 
 fn fixture_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -120,6 +120,14 @@ fn golden_schema_hash_and_frames_match_fixtures() {
     assert_eq!(data_raw.header.frame_type, FrameType::Data.as_u16());
     assert_eq!(data_raw.header.row_count, 6);
     assert_eq!(data_raw.header.frame_index, 0, "frame_index starts at 0");
+    // payload_len 含 12 B 前缀；CRC32 覆盖前缀 + 压缩体。
+    assert_eq!(data_raw.header.payload_len as usize, data_raw.payload.len());
+    assert!(data_raw.payload.len() > PAYLOAD_PREFIX_LEN);
+    assert_eq!(
+        speedteam_protocol::crc32(&data_raw.payload),
+        data_raw.header.crc32
+    );
+    assert!(data_raw.verify_crc().is_ok());
 
     let (prefix, body) = decode_payload(&data_raw.payload).unwrap();
     assert_eq!(prefix.schema_hash, schema.schema_hash().0);
