@@ -69,6 +69,12 @@ export class FrameDecoder {
           code: decodeError.code,
           message: decodeError.message,
           recoverable: decodeError.recoverable,
+          ...(decodeError.detail?.codecId === undefined
+            ? {}
+            : { codecId: decodeError.detail.codecId }),
+          ...(decodeError.detail?.codecProfileVersion === undefined
+            ? {}
+            : { codecProfileVersion: decodeError.detail.codecProfileVersion }),
         },
       ];
     }

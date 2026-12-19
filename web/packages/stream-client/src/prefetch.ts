@@ -67,7 +67,12 @@ export interface WindowFrame {
   frameKey: string;
   rowOffset: number;
   rowCount: number;
+  /** 该帧解码后占用的字节数（用于 SCS-DECODE-005 内存预算）。 */
+  bytes?: number;
 }
+
+/** 单帧解码后仍放不下时的内存预算默认值。 */
+export const DEFAULT_FRAME_BUDGET_BYTES = 128 * 1024 * 1024;
 
 /** 当前帧 ±3 帧的保留窗口；窗口外立即释放。 */
 export class FrameWindow<T extends WindowFrame = WindowFrame> {
@@ -84,6 +89,15 @@ export class FrameWindow<T extends WindowFrame = WindowFrame> {
 
   get size(): number {
     return this.frames.size;
+  }
+
+  /** 窗口内所有帧的字节总数。 */
+  get totalBytes(): number {
+    let total = 0;
+    for (const frame of this.frames.values()) {
+      total += frame.bytes ?? 0;
+    }
+    return total;
   }
 
   get current(): string | null {
@@ -124,6 +138,43 @@ export class FrameWindow<T extends WindowFrame = WindowFrame> {
       }
     }
     return evicted;
+  }
+
+  /**
+   * 释放一个「最远」的保留帧（不含当前帧），供内存预算不足时进一步腾挪。
+   *
+   * 返回是否真的释放了帧；只剩当前帧时返回 false。
+   */
+  evictFarthest(): boolean {
+    const entries = [...this.frames.values()];
+    if (entries.length === 0) {
+      return false;
+    }
+    if (this.currentKey === null) {
+      this.frames.delete(entries[0].frameKey);
+      return true;
+    }
+    const current = this.frames.get(this.currentKey);
+    if (current === undefined) {
+      return false;
+    }
+    let target: T | null = null;
+    let targetDistance = -1;
+    for (const frame of this.frames.values()) {
+      if (frame.frameKey === this.currentKey) {
+        continue;
+      }
+      const distance = Math.abs(frame.rowOffset - current.rowOffset);
+      if (distance > targetDistance) {
+        targetDistance = distance;
+        target = frame;
+      }
+    }
+    if (target === null) {
+      return false;
+    }
+    this.frames.delete(target.frameKey);
+    return true;
   }
 
   keys(): string[] {

@@ -88,6 +88,7 @@ export function codecFromMetadata(metadata: Map<string, string> | undefined): Co
       'CODEC_PROFILE_UNSUPPORTED',
       'unsupported column codec: <missing>',
       false,
+      { codecId: '<missing>' },
     );
   }
   try {
@@ -97,6 +98,7 @@ export function codecFromMetadata(metadata: Map<string, string> | undefined): Co
       'CODEC_PROFILE_UNSUPPORTED',
       `unsupported column codec: ${codec}`,
       false,
+      { codecId: codec },
     );
   }
 }
@@ -212,6 +214,7 @@ export function parseSchemaPayload(body: Uint8Array, hashHex: string): ParsedSch
       'CODEC_PROFILE_UNSUPPORTED',
       `unsupported codec_profile_version: ${profileRaw ?? '<missing>'}`,
       false,
+      Number.isFinite(codecProfileVersion) ? { codecProfileVersion } : {},
     );
   }
 

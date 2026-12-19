@@ -10,8 +10,8 @@ import {
   toSdkError,
 } from '../src/errors.ts';
 
-test('ERROR_CATALOG 覆盖契约 §3.2 的 27 个码', () => {
-  assert.equal(catalogSize(), 27);
+test('ERROR_CATALOG 覆盖契约 §3.2（v1.0）的 26 个码', () => {
+  assert.equal(catalogSize(), 26);
   assert.deepEqual(Object.keys(ERROR_CATALOG).sort(), [
     'SCS-DECODE-001',
     'SCS-DECODE-002',
@@ -29,7 +29,6 @@ test('ERROR_CATALOG 覆盖契约 §3.2 的 27 个码', () => {
     'SCS-FRAME-005',
     'SCS-FRAME-006',
     'SCS-FRAME-007',
-    'SCS-FRAME-008',
     'SCS-NET-001',
     'SCS-NET-002',
     'SCS-NET-003',
@@ -92,7 +91,7 @@ test('wire 错误码映射到 SCS 目录', () => {
 test('wire 15 个错误码逐一映射到 SCS 目录', () => {
   const expected: Record<string, string> = {
     PROTOCOL_VERSION_UNSUPPORTED: 'SCS-FRAME-002',
-    CODEC_PROFILE_UNSUPPORTED: 'SCS-SCHEMA-003',
+    CODEC_PROFILE_UNSUPPORTED: 'SCS-SCHEMA-004',
     SCHEMA_VERSION_UNSUPPORTED: 'SCS-SCHEMA-003',
     SCHEMA_HASH_MISMATCH: 'SCS-SCHEMA-001',
     FRAME_TOO_LARGE: 'SCS-FRAME-004',
@@ -111,6 +110,24 @@ test('wire 15 个错误码逐一映射到 SCS 目录', () => {
     assert.equal(fromWireCode(wire, 'detail').code, sdk, wire);
   }
   assert.equal(Object.keys(expected).length, 15);
+});
+
+test('CODEC_PROFILE_UNSUPPORTED 映射 004 并带 codec_id / codec_profile_version', () => {
+  const codec = fromWireCode('CODEC_PROFILE_UNSUPPORTED', 'unsupported column codec: rle');
+  assert.equal(codec.code, 'SCS-SCHEMA-004');
+  assert.equal(codec.context.codecId, 'rle');
+
+  const profile = fromWireCode('CODEC_PROFILE_UNSUPPORTED', 'unsupported codec_profile_version: 3');
+  assert.equal(profile.code, 'SCS-SCHEMA-004');
+  assert.equal(profile.context.codecProfileVersion, 3);
+
+  // Worker 事件里的结构化字段优先于 detail 文本。
+  const structured = fromWireCode('CODEC_PROFILE_UNSUPPORTED', 'x', {
+    codecId: '4',
+    codecProfileVersion: 2,
+  });
+  assert.equal(structured.context.codecId, '4');
+  assert.equal(structured.context.codecProfileVersion, 2);
 });
 
 test('toSdkError 保留 SdkError 与 AbortError 语义', () => {

@@ -1,6 +1,7 @@
 /**
- * 统一错误目录（契约 §3.2，共 27 个 SCS-* 码）。
+ * 统一错误目录（契约 §3.2，v1.0 起共 26 个 SCS-* 码）。
  *
+ * v1.0 变更：删除 `SCS-FRAME-008`（空闲超时，ADR 不再要求客户端定时器），见 `sdk/MIGRATION.md`。
  * wire 上的 `ErrorBody.code` 仍是 ADR 的 SCREAMING_SNAKE_CASE，不因 SDK 改名。
  */
 
@@ -28,7 +29,6 @@ export const ERROR_CATALOG = {
   'SCS-FRAME-005': { layer: 'frame', retryable: true, userMessage: '数据校验失败，正在重试', recovery: 'retry' },
   'SCS-FRAME-006': { layer: 'frame', retryable: false, userMessage: '数据顺序异常，正在重新同步', recovery: 'degrade' },
   'SCS-FRAME-007': { layer: 'frame', retryable: false, userMessage: '分帧参数异常，请联系管理员', recovery: 'none' },
-  'SCS-FRAME-008': { layer: 'frame', retryable: false, userMessage: '连接长时间无响应，正在恢复', recovery: 'degrade' },
   'SCS-DECODE-001': { layer: 'decode', retryable: true, userMessage: '数据解压失败，正在重试', recovery: 'retry' },
   'SCS-DECODE-002': { layer: 'decode', retryable: false, userMessage: '数据解析失败，正在切换备用通道', recovery: 'degrade' },
   'SCS-DECODE-003': { layer: 'decode', retryable: false, userMessage: '数据字典缺失，正在重新同步', recovery: 'rebuild' },
@@ -57,6 +57,14 @@ export interface SdkErrorContext {
   rowOffset?: number;
   httpStatus?: number;
   schemaVersion?: number;
+  /** `SCS-SCHEMA-004`：未知/保留的 CodecId（线上以 detail 文本携带，SDK 解析成字段）。 */
+  codecId?: string;
+  /** `SCS-SCHEMA-004`：codec profile 版本。 */
+  codecProfileVersion?: number;
+  /** `SCS-DECODE-005`：本帧需要的字节数。 */
+  requiredBytes?: number;
+  /** `SCS-DECODE-005`：释放不可见帧后窗口仍可用的字节数。 */
+  availableBytes?: number;
 }
 
 export class SdkError extends Error {
@@ -85,7 +93,9 @@ export class SdkError extends Error {
 /** ADR wire 错误码 → SCS 码（ERROR 帧与开流前 HTTP 错误体）。 */
 const WIRE_TO_SDK: Record<WireErrorCode, SdkErrorCode> = {
   PROTOCOL_VERSION_UNSUPPORTED: 'SCS-FRAME-002',
-  CODEC_PROFILE_UNSUPPORTED: 'SCS-SCHEMA-003',
+  // v1.0：CODEC_PROFILE_UNSUPPORTED 专指未知 CodecId / RLE 保留值 4 / profile 版本不支持，
+  // 与「schema 版本不支持」分开，映射到 SCS-SCHEMA-004。
+  CODEC_PROFILE_UNSUPPORTED: 'SCS-SCHEMA-004',
   SCHEMA_VERSION_UNSUPPORTED: 'SCS-SCHEMA-003',
   SCHEMA_HASH_MISMATCH: 'SCS-SCHEMA-001',
   FRAME_TOO_LARGE: 'SCS-FRAME-004',
@@ -101,10 +111,36 @@ const WIRE_TO_SDK: Record<WireErrorCode, SdkErrorCode> = {
   DATASET_UNAVAILABLE: 'SCS-NET-002',
 };
 
+/**
+ * 从 `detail` 文本里补出 codec 字段。
+ *
+ * 线上 ErrorBody 仍是冻结的 `{code,message,retryable,dataset,detail}`，
+ * 因此 codec_id / codec_profile_version 以 detail 文本携带（`codec: 4`、
+ * `codec_profile_version: 3`），SDK 解析后放进 `SdkError.context` 供业务读取。
+ */
+function codecContextFromDetail(detail: string): SdkErrorContext {
+  const context: SdkErrorContext = {};
+  const codec = /codec:\s*(\S+)/.exec(detail);
+  if (codec !== null) {
+    context.codecId = codec[1];
+  }
+  const profile = /codec_profile_version:\s*(\S+)/.exec(detail);
+  if (profile !== null) {
+    const parsed = Number(profile[1]);
+    if (Number.isFinite(parsed)) {
+      context.codecProfileVersion = parsed;
+    }
+  }
+  return context;
+}
+
 export function fromWireCode(code: string, detail: string, context: SdkErrorContext = {}): SdkError {
   const mapped = (WIRE_TO_SDK as Record<string, SdkErrorCode | undefined>)[code];
   if (mapped !== undefined) {
-    return new SdkError(mapped, `${code}: ${detail}`, context);
+    const merged = mapped === 'SCS-SCHEMA-004'
+      ? { ...codecContextFromDetail(detail), ...context }
+      : context;
+    return new SdkError(mapped, `${code}: ${detail}`, merged);
   }
   // 未知 HTTP 状态：统一按服务不可用处理；4xx 由客户端按 status 判为不可重试。
   if (code.startsWith('HTTP_')) {

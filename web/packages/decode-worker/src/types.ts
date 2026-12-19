@@ -74,6 +74,9 @@ export type WorkerToMain =
       message: string;
       recoverable: boolean;
       frameKey?: FrameKey;
+      /** `CODEC_PROFILE_UNSUPPORTED` 的结构化补充（不进 wire）。 */
+      codecId?: string;
+      codecProfileVersion?: number;
     };
 
 export interface ParsedColumn extends SchemaReadyColumn {

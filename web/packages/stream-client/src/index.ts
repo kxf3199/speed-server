@@ -19,7 +19,13 @@ export type {
 } from './client.ts';
 
 export { createArrowDecoder } from './decoder.ts';
-export type { ArrowDecoder, ArrowDecoderOptions, DecoderHandlers } from './decoder.ts';
+export type {
+  ArrowDecoder,
+  ArrowDecoderOptions,
+  DecodeDegradedInfo,
+  DecodeEnvironment,
+  DecoderHandlers,
+} from './decoder.ts';
 
 export {
   ERROR_CATALOG,
@@ -38,6 +44,7 @@ export { FRAMES_ACCEPT, fetchFramesPage, parseFramesResponse } from './frames.ts
 export type { FramesPage, FramesPageRequest, ParsedFramesResponse } from './frames.ts';
 
 export {
+  DEFAULT_FRAME_BUDGET_BYTES,
   FAST_SCROLL_SCREENS_PER_SECOND,
   FrameWindow,
   MAX_RETAINED_FRAMES,

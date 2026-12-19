@@ -18,11 +18,15 @@ import type {
   SchemaReadyEvent,
 } from '@speedteam/decode-worker';
 
-import { createArrowDecoder, type ArrowDecoder } from './decoder.ts';
+import { createArrowDecoder, type ArrowDecoder, type DecodeDegradedInfo } from './decoder.ts';
 import { SdkError, fromWireCode, toSdkError } from './errors.ts';
 import { FrameStreamParser, type StreamFrame } from './frameStream.ts';
 import { fetchFramesPage, type FramesPage } from './frames.ts';
-import { FrameWindow, PrefetchController } from './prefetch.ts';
+import {
+  DEFAULT_FRAME_BUDGET_BYTES,
+  FrameWindow,
+  PrefetchController,
+} from './prefetch.ts';
 import { schemaFromReady, getSchemaCache, type CachedSchema, type SchemaCache } from './schema.ts';
 
 export const STREAM_ACCEPT = 'application/vnd.speedteam.arrow-stream;v=1';
@@ -60,8 +64,12 @@ export interface ClientConfig {
   fallback?: 'auto' | 'paged' | 'json' | 'none';
   retry?: RetryConfig;
   decoder?: { worker?: boolean; workerUrl?: string };
+  /** 帧窗口内存预算（字节），默认 128 MiB；超出先释放不可见帧，仍不足报 SCS-DECODE-005。 */
+  frameBudgetBytes?: number;
   /** 预算耗尽、进入 JSON 降级时触发（仅状态与信号，不发请求）。 */
   onDegrade?: (signal: DegradeSignal) => void;
+  /** Worker 创建失败转主线程解码时触发（SCS-DECODE-004，降级必须可观测）。 */
+  onDecodeDegraded?: (info: DecodeDegradedInfo) => void;
 }
 
 export interface OpenOptions {
@@ -99,6 +107,10 @@ export interface StreamSession {
   /** 是否已进入 JSON 降级状态。 */
   readonly degraded: boolean;
   readonly degradeSignal: DegradeSignal | null;
+  /** Worker 降级到主线程解码的信息（SCS-DECODE-004）；未降级为 null。 */
+  readonly decodeDegraded: DecodeDegradedInfo | null;
+  /** 流→分页切换的触发原因（首帧超时为 SCS-NET-004）；未切换为 null。 */
+  readonly switchReason: SdkError | null;
   next(): Promise<FrameResult | null>;
   frames(): AsyncIterable<DecodedFrame>;
   abort(reason?: string): void;
@@ -116,7 +128,9 @@ interface ResolvedConfig {
   fallback: 'auto' | 'paged' | 'json' | 'none';
   retry: Required<RetryConfig>;
   decoder: { worker?: boolean; workerUrl?: string };
+  frameBudgetBytes: number;
   onDegrade?: (signal: DegradeSignal) => void;
+  onDecodeDegraded?: (info: DecodeDegradedInfo) => void;
 }
 
 /** 帧级重试预算：每帧 1 次、整表 3 次共享（ADR v1.4）。 */
@@ -243,6 +257,40 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** 估算一帧解码后占用的字节数（各列 buffer 之和）。 */
+function estimateDecodedBytes(event: WorkerFrameDecoded): number {
+  let total = 0;
+  const addBuffer = (value: unknown): void => {
+    const bytes = (value as { byteLength?: number } | null)?.byteLength;
+    if (typeof bytes === 'number') {
+      total += bytes;
+    }
+  };
+  for (const column of event.columns) {
+    const values = column.values as unknown;
+    if (Array.isArray(values)) {
+      for (const item of values) {
+        addBuffer(item);
+      }
+    } else if (values !== null && values !== undefined) {
+      addBuffer(values);
+    }
+    if (column.utf8) {
+      addBuffer(column.utf8.offsets);
+      addBuffer(column.utf8.bytes);
+    }
+    if (column.validity) {
+      addBuffer(column.validity);
+    }
+    if (column.raw) {
+      for (const buffer of column.raw.buffers) {
+        addBuffer(buffer);
+      }
+    }
+  }
+  return total;
+}
+
 function resolveConfig(config: Partial<ClientConfig> | undefined): ResolvedConfig {
   const retry = {
     perFrame: config?.retry?.perFrame ?? 1,
@@ -257,13 +305,19 @@ function resolveConfig(config: Partial<ClientConfig> | undefined): ResolvedConfi
   if (!Number.isFinite(firstFrameTimeoutMs) || firstFrameTimeoutMs <= 0) {
     throw new SdkError('SCS-FRAME-007', 'firstFrameTimeoutMs must be positive');
   }
+  const frameBudgetBytes = config?.frameBudgetBytes ?? DEFAULT_FRAME_BUDGET_BYTES;
+  if (!Number.isFinite(frameBudgetBytes) || frameBudgetBytes <= 0) {
+    throw new SdkError('SCS-FRAME-007', 'frameBudgetBytes must be positive');
+  }
   return {
     baseUrl: (config?.baseUrl ?? '').replace(/\/$/, ''),
     firstFrameTimeoutMs,
     fallback: config?.fallback ?? 'auto',
     retry,
     decoder: config?.decoder ?? {},
+    frameBudgetBytes,
     onDegrade: config?.onDegrade,
+    onDecodeDegraded: config?.onDecodeDegraded,
   };
 }
 
@@ -301,6 +355,8 @@ class StreamSessionImpl implements StreamSession {
   /** 最近一次解码失败对应的 frameKey（用于按帧计重试）。 */
   private failedFrameKey: string | null = null;
   private degradeSignalValue: DegradeSignal | null = null;
+  private decodeDegradedValue: DecodeDegradedInfo | null = null;
+  private switchReasonValue: SdkError | null = null;
   private readonly startOffset: number;
 
   constructor(config: ResolvedConfig, dataset: string, options: OpenOptions, decoder: ArrowDecoder) {
@@ -312,6 +368,11 @@ class StreamSessionImpl implements StreamSession {
     this.budget = new RetryBudget(config.retry.perFrame, config.retry.total);
     this.startOffset = options.offset ?? 0;
     this.lastDecodedRow = this.startOffset;
+    if (decoder.degraded !== null) {
+      // 降级必须可观测：建会话即发一次 decode-degraded，业务可上报/提示变慢。
+      this.decodeDegradedValue = decoder.degraded;
+      config.onDecodeDegraded?.(decoder.degraded);
+    }
     this.attach(options.signal);
   }
 
@@ -338,6 +399,14 @@ class StreamSessionImpl implements StreamSession {
     return this.degradeSignalValue;
   }
 
+  get decodeDegraded(): DecodeDegradedInfo | null {
+    return this.decodeDegradedValue;
+  }
+
+  get switchReason(): SdkError | null {
+    return this.switchReasonValue;
+  }
+
   async open(options: OpenOptions): Promise<void> {
     if (this.aborted) {
       throw new SdkError('SCS-NET-006', 'session aborted');
@@ -357,7 +426,11 @@ class StreamSessionImpl implements StreamSession {
         throw new SdkError('SCS-NET-006', 'session aborted');
       }
       if (error instanceof TimeoutMarker) {
-        // 首帧超时：直接走分页，不计重试预算。
+        // 首帧超时：直接走分页，不计重试预算；原因对外可观测（SCS-NET-004）。
+        this.switchReasonValue = new SdkError(
+          'SCS-NET-004',
+          `first frame timeout after ${error.timeoutMs} ms`,
+        );
         this.abortStream();
       } else {
         const sdkError = toSdkError(error);
@@ -483,11 +556,16 @@ class StreamSessionImpl implements StreamSession {
           this.lastDecodedRow,
           event.rowOffset + event.rowCount,
         );
+        const bytes = estimateDecodedBytes(event);
+        if (!this.acceptFrameBytes(bytes)) {
+          return;
+        }
         const frame = this.mapDecoded(event);
         this.retained.push({
           frameKey: frame.frameKey,
           rowOffset: frame.rowOffset,
           rowCount: frame.rowCount,
+          bytes,
         });
         const key = `${event.rowOffset}:${event.rowCount}`;
         const result: FrameResult = {
@@ -534,7 +612,22 @@ class StreamSessionImpl implements StreamSession {
         this.pendingDecodes = Math.max(0, this.pendingDecodes - 1);
         const pending = this.takeInFlight(event.frameKey, undefined);
         this.failedFrameKey = pending?.key ?? event.frameKey ?? null;
-        const error = fromWireCode(event.code, event.message);
+        const context = {
+          ...(event.codecId === undefined ? {} : { codecId: event.codecId }),
+          ...(event.codecProfileVersion === undefined
+            ? {}
+            : { codecProfileVersion: event.codecProfileVersion }),
+        };
+        // 只有「Worker 失败后降级到主线程」这条路径把解码失败收敛成 SCS-DECODE-002；
+        // 显式 `worker: false`（调试/测试）仍保留 wire 码映射与重试语义。
+        const error =
+          this.decoder.kind === 'inline' && this.decoder.degraded !== null
+            ? new SdkError(
+                'SCS-DECODE-002',
+                `${event.code}: ${event.message}`,
+                context,
+              )
+            : fromWireCode(event.code, event.message, context);
         if (this.pageSettled !== null) {
           this.pageSettled.reject(error);
           this.pageSettled = null;
@@ -561,8 +654,48 @@ class StreamSessionImpl implements StreamSession {
     };
   }
 
-  private removeInFlight(frameKey: string, rowOffset: number, rowCount: number): void {
-    const index = this.inFlight.findIndex(
+  /**
+   * 单帧内存预算（SCS-DECODE-005）：先释放不可见帧，仍不足则终止并带上
+   * `requiredBytes` / `availableBytes`。
+   */
+  private acceptFrameBytes(bytes: number): boolean {
+    const limit = this.config.frameBudgetBytes;
+    if (bytes > limit) {
+      this.raiseDecodeBudget(bytes, limit, `frame requires ${bytes} B, window budget is ${limit} B`);
+      return false;
+    }
+    let available = limit - this.retained.totalBytes;
+    if (bytes > available) {
+      // 先按 ±3 窗口淘汰不可见帧，再进一步释放最远的保留帧。
+      this.retained.evict();
+      available = limit - this.retained.totalBytes;
+      while (bytes > available && this.retained.evictFarthest()) {
+        available = limit - this.retained.totalBytes;
+      }
+    }
+    if (bytes > available) {
+      const reported = Math.max(0, available);
+      this.raiseDecodeBudget(
+        bytes,
+        reported,
+        `frame requires ${bytes} B, only ${reported} B available after releasing invisible frames`,
+      );
+      return false;
+    }
+    return true;
+  }
+
+  private raiseDecodeBudget(requiredBytes: number, availableBytes: number, detail: string): void {
+    const error = new SdkError('SCS-DECODE-005', detail, { requiredBytes, availableBytes });
+    if (this.pageSettled !== null) {
+      this.pageSettled.reject(error);
+      this.pageSettled = null;
+      return;
+    }
+    this.fail(error);
+  }
+
+  private removeInFlight(frameKey: string, rowOffset: number, rowCount: number): void {    const index = this.inFlight.findIndex(
       (item) => item.key === frameKey || (item.rowOffset === rowOffset && item.rowCount === rowCount),
     );
     if (index >= 0) {
@@ -896,6 +1029,9 @@ class StreamSessionImpl implements StreamSession {
     }
     if (this.opening && this.ready !== null && !this.ready.settled) {
       // 打开阶段尚未拿到首帧：交给 open() 决定（超时/可重试 → 分页，其余 → 终止）。
+      if (this.shouldRetry(error)) {
+        this.switchReasonValue = this.switchReasonValue ?? error;
+      }
       this.ready.reject(error);
       return;
     }
@@ -905,6 +1041,7 @@ class StreamSessionImpl implements StreamSession {
       this.canFallbackPaged() &&
       !this.switched
     ) {
+      this.switchReasonValue = this.switchReasonValue ?? error;
       this.switchToPaged(this.lastDecodedRow);
       return;
     }
