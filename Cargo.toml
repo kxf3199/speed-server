@@ -4,6 +4,7 @@ members = [
   "crates/dataset",
   "crates/server",
   "crates/bench",
+  "crates/sdk",
 ]
 resolver = "2"
 

@@ -1,0 +1,18 @@
+[package]
+name = "speed-stream"
+description = "Speedteam 首期 SDK：schema / 帧 / codec / 流写入端 / 分页降级（不含 UI）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+arrow = { workspace = true }
+speedteam-protocol = { path = "../protocol" }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["io-util"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "io-util"] }

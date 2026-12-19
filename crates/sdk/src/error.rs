@@ -1,0 +1,395 @@
+//! 统一错误：对外 `SCS-*` 错误码，内部映射 ADR-0001 §3.6 的 wire 错误码。
+//!
+//! wire 上的 `ErrorBody.code` 仍是 ADR 的 `SCREAMING_SNAKE_CASE` 枚举（冻结），
+//! `SCS-*` 只作为 SDK 对外目录，不写入任何帧。
+
+use speedteam_protocol::{ErrorCode as WireErrorCode, ProtocolError};
+
+/// 错误分层，对应 `SCS-<LAYER>-NNN` 前缀。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorLayer {
+    Schema,
+    Frame,
+    Decode,
+    Network,
+    Fallback,
+}
+
+impl ErrorLayer {
+    pub const fn prefix(self) -> &'static str {
+        match self {
+            Self::Schema => "SCS-SCHEMA",
+            Self::Frame => "SCS-FRAME",
+            Self::Decode => "SCS-DECODE",
+            Self::Network => "SCS-NET",
+            Self::Fallback => "SCS-FALLBACK",
+        }
+    }
+}
+
+/// SDK 对外错误码（契约 v0.2 §3.2，共 27 个）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ErrorCode {
+    SchemaHashMismatch,
+    SchemaParseFailed,
+    SchemaVersionUnsupported,
+    SchemaInvalidColumn,
+    FrameBadMagic,
+    FrameVersionUnsupported,
+    FrameUnknownType,
+    FrameIncomplete,
+    FrameChecksumMismatch,
+    FrameOrderViolation,
+    FrameRowCountInvalid,
+    FrameIdleTimeout,
+    DecodeZstdFailed,
+    DecodeArrowFailed,
+    DecodeDictionaryMissing,
+    DecodeWorkerUnavailable,
+    DecodeMemoryBudget,
+    NetConnectFailed,
+    NetHttpStatus,
+    NetContentType,
+    NetFirstFrameTimeout,
+    NetStreamClosed,
+    NetAborted,
+    FallbackCapability,
+    FallbackPagedFailed,
+    FallbackJsonFailed,
+    FallbackDisabled,
+}
+
+impl ErrorCode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::SchemaHashMismatch => "SCS-SCHEMA-001",
+            Self::SchemaParseFailed => "SCS-SCHEMA-002",
+            Self::SchemaVersionUnsupported => "SCS-SCHEMA-003",
+            Self::SchemaInvalidColumn => "SCS-SCHEMA-004",
+            Self::FrameBadMagic => "SCS-FRAME-001",
+            Self::FrameVersionUnsupported => "SCS-FRAME-002",
+            Self::FrameUnknownType => "SCS-FRAME-003",
+            Self::FrameIncomplete => "SCS-FRAME-004",
+            Self::FrameChecksumMismatch => "SCS-FRAME-005",
+            Self::FrameOrderViolation => "SCS-FRAME-006",
+            Self::FrameRowCountInvalid => "SCS-FRAME-007",
+            Self::FrameIdleTimeout => "SCS-FRAME-008",
+            Self::DecodeZstdFailed => "SCS-DECODE-001",
+            Self::DecodeArrowFailed => "SCS-DECODE-002",
+            Self::DecodeDictionaryMissing => "SCS-DECODE-003",
+            Self::DecodeWorkerUnavailable => "SCS-DECODE-004",
+            Self::DecodeMemoryBudget => "SCS-DECODE-005",
+            Self::NetConnectFailed => "SCS-NET-001",
+            Self::NetHttpStatus => "SCS-NET-002",
+            Self::NetContentType => "SCS-NET-003",
+            Self::NetFirstFrameTimeout => "SCS-NET-004",
+            Self::NetStreamClosed => "SCS-NET-005",
+            Self::NetAborted => "SCS-NET-006",
+            Self::FallbackCapability => "SCS-FALLBACK-001",
+            Self::FallbackPagedFailed => "SCS-FALLBACK-002",
+            Self::FallbackJsonFailed => "SCS-FALLBACK-003",
+            Self::FallbackDisabled => "SCS-FALLBACK-004",
+        }
+    }
+
+    pub const fn layer(self) -> ErrorLayer {
+        match self {
+            Self::SchemaHashMismatch
+            | Self::SchemaParseFailed
+            | Self::SchemaVersionUnsupported
+            | Self::SchemaInvalidColumn => ErrorLayer::Schema,
+            Self::FrameBadMagic
+            | Self::FrameVersionUnsupported
+            | Self::FrameUnknownType
+            | Self::FrameIncomplete
+            | Self::FrameChecksumMismatch
+            | Self::FrameOrderViolation
+            | Self::FrameRowCountInvalid
+            | Self::FrameIdleTimeout => ErrorLayer::Frame,
+            Self::DecodeZstdFailed
+            | Self::DecodeArrowFailed
+            | Self::DecodeDictionaryMissing
+            | Self::DecodeWorkerUnavailable
+            | Self::DecodeMemoryBudget => ErrorLayer::Decode,
+            Self::NetConnectFailed
+            | Self::NetHttpStatus
+            | Self::NetContentType
+            | Self::NetFirstFrameTimeout
+            | Self::NetStreamClosed
+            | Self::NetAborted => ErrorLayer::Network,
+            Self::FallbackCapability
+            | Self::FallbackPagedFailed
+            | Self::FallbackJsonFailed
+            | Self::FallbackDisabled => ErrorLayer::Fallback,
+        }
+    }
+
+    /// 契约 §3.3：仅五类可重试（连接失败、5xx、响应截断、CRC、解压失败）。
+    pub const fn retryable(self) -> bool {
+        matches!(
+            self,
+            Self::NetConnectFailed
+                | Self::NetHttpStatus
+                | Self::FrameIncomplete
+                | Self::FrameChecksumMismatch
+                | Self::DecodeZstdFailed
+        )
+    }
+
+    pub const fn user_message(self) -> &'static str {
+        match self {
+            Self::SchemaHashMismatch => "数据已更新，正在重新同步",
+            Self::SchemaParseFailed => "数据格式无法读取，请刷新页面",
+            Self::SchemaVersionUnsupported => "当前页面版本过旧，请升级后重试",
+            Self::SchemaInvalidColumn => "数据字段异常，请稍后重试",
+            Self::FrameBadMagic => "数据通道异常，正在切换备用通道",
+            Self::FrameVersionUnsupported => "数据通道异常，正在切换备用通道",
+            Self::FrameUnknownType => "收到未知数据块，已跳过",
+            Self::FrameIncomplete => "数据块不完整，正在重试",
+            Self::FrameChecksumMismatch => "数据校验失败，正在重试",
+            Self::FrameOrderViolation => "数据顺序异常，正在重新同步",
+            Self::FrameRowCountInvalid => "分帧参数异常，请联系管理员",
+            Self::FrameIdleTimeout => "连接长时间无响应，正在恢复",
+            Self::DecodeZstdFailed => "数据解压失败，正在重试",
+            Self::DecodeArrowFailed => "数据解析失败，正在切换备用通道",
+            Self::DecodeDictionaryMissing => "数据字典缺失，正在重新同步",
+            Self::DecodeWorkerUnavailable => "后台解码不可用，正在切换备用通道",
+            Self::DecodeMemoryBudget => "数据量超出内存预算，已释放历史帧",
+            Self::NetConnectFailed => "网络连接失败，请检查网络",
+            Self::NetHttpStatus => "服务暂时不可用，请稍后重试",
+            Self::NetContentType => "服务返回格式异常，已切换备用通道",
+            Self::NetFirstFrameTimeout => "加载超时，已切换分页模式",
+            Self::NetStreamClosed => "连接中断，正在恢复",
+            Self::NetAborted => "已取消加载",
+            Self::FallbackCapability => "当前浏览器不支持流式加载，已切换兼容模式",
+            Self::FallbackPagedFailed => "分页加载失败，请重试",
+            Self::FallbackJsonFailed => "加载失败，请稍后重试",
+            Self::FallbackDisabled => "流式加载不可用，请联系管理员",
+        }
+    }
+
+    /// 仅供服务端侧把 SDK 错误映射为 HTTP 状态；客户端不使用。
+    pub const fn http_status(self) -> u16 {
+        match self {
+            Self::FrameRowCountInvalid => 500,
+            Self::NetHttpStatus => 502,
+            Self::NetFirstFrameTimeout | Self::NetStreamClosed | Self::FrameIdleTimeout => 504,
+            _ => 500,
+        }
+    }
+}
+
+/// 错误上下文：帧号 / 行偏移 / HTTP 状态 / schema 版本。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ErrorContext {
+    pub frame_index: Option<u64>,
+    pub row_offset: Option<u64>,
+    pub http_status: Option<u16>,
+    pub schema_version: Option<u32>,
+}
+
+impl ErrorContext {
+    pub fn with_frame(mut self, frame_index: u64, row_offset: u64) -> Self {
+        self.frame_index = Some(frame_index);
+        self.row_offset = Some(row_offset);
+        self
+    }
+
+    pub fn with_http_status(mut self, status: u16) -> Self {
+        self.http_status = Some(status);
+        self
+    }
+}
+
+/// SDK 统一错误。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SdkError {
+    pub code: ErrorCode,
+    pub layer: ErrorLayer,
+    pub retryable: bool,
+    pub context: ErrorContext,
+    pub detail: String,
+}
+
+impl SdkError {
+    pub fn new(code: ErrorCode, detail: impl Into<String>) -> Self {
+        Self {
+            code,
+            layer: code.layer(),
+            retryable: code.retryable(),
+            context: ErrorContext::default(),
+            detail: detail.into(),
+        }
+    }
+
+    pub fn with_context(mut self, context: ErrorContext) -> Self {
+        self.context = context;
+        self
+    }
+
+    pub fn user_message(&self) -> &'static str {
+        self.code.user_message()
+    }
+
+    pub fn http_status(&self) -> u16 {
+        self.code.http_status()
+    }
+
+    pub fn is_retryable(&self) -> bool {
+        self.retryable
+    }
+
+    /// wire `ProtocolError` → SCS 码。
+    pub fn from_protocol(error: ProtocolError, context: ErrorContext) -> Self {
+        use ProtocolError as P;
+        let code = match &error {
+            P::BadMagic(_) => ErrorCode::FrameBadMagic,
+            P::UnsupportedVersion(_) => ErrorCode::FrameVersionUnsupported,
+            P::InvalidFrameType(_) => ErrorCode::FrameUnknownType,
+            P::BufferTooShort { .. } | P::PayloadTooLarge(_) | P::UnexpectedPayload(_) => {
+                ErrorCode::FrameIncomplete
+            }
+            P::CrcMismatch { .. } => ErrorCode::FrameChecksumMismatch,
+            P::InvalidDataRowCount(_) => ErrorCode::FrameRowCountInvalid,
+            P::Zstd(_) | P::DecompressLengthMismatch { .. } => ErrorCode::DecodeZstdFailed,
+            P::UnsupportedCodecProfile(_) | P::UnsupportedCodec { .. } => {
+                ErrorCode::SchemaVersionUnsupported
+            }
+            P::MissingCodecMetadata { .. }
+            | P::InvalidSchemaVersion
+            | P::CodecNotApplicable { .. } => ErrorCode::SchemaInvalidColumn,
+            P::SchemaBodyMalformed(_) | P::StatsVersionUnsupported(_) => {
+                ErrorCode::SchemaParseFailed
+            }
+            P::DeltaRangeViolation { .. } => ErrorCode::DecodeArrowFailed,
+            P::UnsupportedLogicalType(_) => ErrorCode::SchemaInvalidColumn,
+            P::Arrow(_) | P::Json(_) | P::Utf8(_) => ErrorCode::DecodeArrowFailed,
+            P::UncompressedTooLarge(_) | P::UnusedFieldNonZero(_) | P::Body(_) => {
+                ErrorCode::FrameIncomplete
+            }
+        };
+        Self::new(code, error.to_string()).with_context(context)
+    }
+
+    /// ADR wire `ErrorCode`（ERROR 帧载荷）→ SCS 码。
+    pub fn from_wire(code: WireErrorCode, detail: impl Into<String>) -> Self {
+        let mapped = match code {
+            WireErrorCode::ProtocolVersionUnsupported => ErrorCode::FrameVersionUnsupported,
+            WireErrorCode::CodecProfileUnsupported => ErrorCode::SchemaVersionUnsupported,
+            WireErrorCode::SchemaVersionUnsupported => ErrorCode::SchemaVersionUnsupported,
+            WireErrorCode::SchemaHashMismatch => ErrorCode::SchemaHashMismatch,
+            WireErrorCode::FrameTooLarge => ErrorCode::FrameIncomplete,
+            WireErrorCode::ChecksumMismatch => ErrorCode::FrameChecksumMismatch,
+            WireErrorCode::FrameOrderViolation => ErrorCode::FrameOrderViolation,
+            WireErrorCode::DecompressError => ErrorCode::DecodeZstdFailed,
+            WireErrorCode::ProtocolError => ErrorCode::FrameBadMagic,
+            WireErrorCode::DatasetReadError => ErrorCode::FallbackPagedFailed,
+            WireErrorCode::ServerShutdown => ErrorCode::NetStreamClosed,
+            WireErrorCode::InternalError => ErrorCode::FallbackPagedFailed,
+            WireErrorCode::InvalidQuery
+            | WireErrorCode::DatasetNotFound
+            | WireErrorCode::DatasetUnavailable => ErrorCode::NetHttpStatus,
+        };
+        Self::new(mapped, detail)
+    }
+}
+
+impl std::fmt::Display for SdkError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} ({}): {}", self.code.as_str(), self.layer.prefix(), self.detail)
+    }
+}
+
+impl std::error::Error for SdkError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL: [ErrorCode; 27] = [
+        ErrorCode::SchemaHashMismatch,
+        ErrorCode::SchemaParseFailed,
+        ErrorCode::SchemaVersionUnsupported,
+        ErrorCode::SchemaInvalidColumn,
+        ErrorCode::FrameBadMagic,
+        ErrorCode::FrameVersionUnsupported,
+        ErrorCode::FrameUnknownType,
+        ErrorCode::FrameIncomplete,
+        ErrorCode::FrameChecksumMismatch,
+        ErrorCode::FrameOrderViolation,
+        ErrorCode::FrameRowCountInvalid,
+        ErrorCode::FrameIdleTimeout,
+        ErrorCode::DecodeZstdFailed,
+        ErrorCode::DecodeArrowFailed,
+        ErrorCode::DecodeDictionaryMissing,
+        ErrorCode::DecodeWorkerUnavailable,
+        ErrorCode::DecodeMemoryBudget,
+        ErrorCode::NetConnectFailed,
+        ErrorCode::NetHttpStatus,
+        ErrorCode::NetContentType,
+        ErrorCode::NetFirstFrameTimeout,
+        ErrorCode::NetStreamClosed,
+        ErrorCode::NetAborted,
+        ErrorCode::FallbackCapability,
+        ErrorCode::FallbackPagedFailed,
+        ErrorCode::FallbackJsonFailed,
+        ErrorCode::FallbackDisabled,
+    ];
+
+    #[test]
+    fn catalog_codes_are_unique_and_layers_match_prefix() {
+        let mut seen = std::collections::HashSet::new();
+        for code in ALL {
+            assert!(seen.insert(code.as_str()));
+            assert!(
+                code.as_str().starts_with(code.layer().prefix()),
+                "{} vs {}",
+                code.as_str(),
+                code.layer().prefix()
+            );
+        }
+        assert_eq!(seen.len(), 27);
+        assert_eq!(
+            ALL.iter()
+                .filter(|code| code.retryable())
+                .map(|code| code.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                "SCS-FRAME-004",
+                "SCS-FRAME-005",
+                "SCS-DECODE-001",
+                "SCS-NET-001",
+                "SCS-NET-002"
+            ]
+        );
+    }
+
+    #[test]
+    fn protocol_errors_map_to_stable_codes() {
+        let error = SdkError::from_protocol(
+            ProtocolError::BadMagic(*b"XXXX"),
+            ErrorContext::default(),
+        );
+        assert_eq!(error.code, ErrorCode::FrameBadMagic);
+        assert!(!error.retryable);
+
+        let crc = SdkError::from_protocol(
+            ProtocolError::CrcMismatch {
+                expected: 1,
+                actual: 2,
+            },
+            ErrorContext::default().with_frame(7, 14_000),
+        );
+        assert_eq!(crc.code, ErrorCode::FrameChecksumMismatch);
+        assert!(crc.retryable);
+        assert_eq!(crc.context.frame_index, Some(7));
+        assert_eq!(crc.context.row_offset, Some(14_000));
+    }
+
+    #[test]
+    fn wire_error_codes_map_without_changing_them() {
+        let error = SdkError::from_wire(WireErrorCode::ServerShutdown, "server restarting");
+        assert_eq!(error.code, ErrorCode::NetStreamClosed);
+        assert_eq!(error.user_message(), "连接中断，正在恢复");
+    }
+}
