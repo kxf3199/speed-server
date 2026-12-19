@@ -101,7 +101,7 @@
 
 ### 1.8 错误码：SCS-* 与 ADR `ErrorCode`
 
-- 规格 §3.2 定义 26 个 `SCS-*` 码；ADR §3.6 定义 `PROTOCOL_VERSION_UNSUPPORTED`、`CHECKSUM_MISMATCH`、`DATASET_NOT_FOUND` 等。
+- 规格 §3.2 定义 27 个 `SCS-*` 码；ADR §3.6 定义 `PROTOCOL_VERSION_UNSUPPORTED`、`CHECKSUM_MISMATCH`、`DATASET_NOT_FOUND` 等。
 - wire 上的 ERROR 帧载荷 `ErrorBody { code, message, retryable, dataset, detail }` 用 ADR 码，**不能改**（改则破坏已冻结语义与生成物）。
 - 处理：SDK 对外暴露 `SdkError.code: SCS-*` + `layer` + `retryable` + `context`；内部把 `ProtocolError` 与 ADR `ErrorCode` 映射为 SCS 码（映射表见 `crates/sdk/src/error.rs` 与 `web/packages/stream-client/src/errors.ts`）。`ERROR_CATALOG` 覆盖全部 SCS 码并有单测。
 
