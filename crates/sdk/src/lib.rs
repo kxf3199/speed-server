@@ -9,13 +9,15 @@
 //! - `SchemaHandle` / `CodecProfile` / `FrameConfig` / `SdkError`：**0.x 可能破坏**
 //! - `StreamWriter` / `FrameObserver` / `fetch_frames`：**staging**
 //!
-//! wire 口径以 ADR-0001 v1.3.1 为准，差异见仓库 `sdk/CONFLICTS.md`。
+//! wire 口径以 ADR-0001 为准，差异见仓库 `sdk/CONFLICTS.md`；
+//! 重试口径按 ADR v1.4：流不重开、单帧 1 次、整表 3 次、预算耗尽转 JSON 降级状态。
 
 pub mod codec;
 pub mod error;
 pub mod frame;
 pub mod frames;
 pub mod observer;
+pub mod retry;
 pub mod schema;
 pub mod writer;
 
@@ -26,9 +28,13 @@ pub use frame::{
     PROTOCOL_VERSION,
 };
 pub use frames::{
-    fetch_frames, parse_frames_response, FrameStream, FramesHttpRequest, FramesHttpResponse,
-    FramesRequest, WireFrame,
+    fetch_frames, fetch_frames_with_retry, parse_frames_response, FrameStream, FramesFetchError,
+    FramesHttpRequest, FramesHttpResponse, FramesRequest, FramesRetrier, WireFrame,
 };
 pub use observer::{FrameMeta, FrameObserver};
+pub use retry::{
+    frame_key, is_retryable, RetryLedger, RetryPolicy, RetryState, DEFAULT_PER_FRAME_RETRIES,
+    DEFAULT_TOTAL_RETRIES,
+};
 pub use schema::{ColumnDescriptor, SchemaHandle, SchemaHash};
 pub use writer::{StreamConfig, StreamWriter};

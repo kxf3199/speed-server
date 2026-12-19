@@ -124,12 +124,13 @@ impl ErrorCode {
         }
     }
 
-    /// 契约 §3.3：仅五类可重试（连接失败、5xx、响应截断、CRC、解压失败）。
+    /// 契约 §3.3 + ADR v1.4：连接失败、5xx、响应截断、CRC、解压失败、连接中断。
     pub const fn retryable(self) -> bool {
         matches!(
             self,
             Self::NetConnectFailed
                 | Self::NetHttpStatus
+                | Self::NetStreamClosed
                 | Self::FrameIncomplete
                 | Self::FrameChecksumMismatch
                 | Self::DecodeZstdFailed
@@ -184,6 +185,7 @@ impl ErrorCode {
 pub struct ErrorContext {
     pub frame_index: Option<u64>,
     pub row_offset: Option<u64>,
+    pub row_count: Option<u64>,
     pub http_status: Option<u16>,
     pub schema_version: Option<u32>,
 }
@@ -192,6 +194,11 @@ impl ErrorContext {
     pub fn with_frame(mut self, frame_index: u64, row_offset: u64) -> Self {
         self.frame_index = Some(frame_index);
         self.row_offset = Some(row_offset);
+        self
+    }
+
+    pub fn with_frame_rows(mut self, row_count: u64) -> Self {
+        self.row_count = Some(row_count);
         self
     }
 
@@ -236,7 +243,29 @@ impl SdkError {
     }
 
     pub fn is_retryable(&self) -> bool {
-        self.retryable
+        self.should_retry()
+    }
+
+    /// ADR v1.4：4xx 与协议/版本/哈希类硬失败不重试。
+    pub fn should_retry(&self) -> bool {
+        if !self.retryable {
+            return false;
+        }
+        if let Some(status) = self.context.http_status {
+            if (400..500).contains(&status) {
+                return false;
+            }
+        }
+        !matches!(
+            self.code,
+            ErrorCode::SchemaVersionUnsupported
+                | ErrorCode::SchemaHashMismatch
+                | ErrorCode::FrameBadMagic
+                | ErrorCode::FrameVersionUnsupported
+                | ErrorCode::FrameUnknownType
+                | ErrorCode::FrameIdleTimeout
+                | ErrorCode::NetAborted
+        )
     }
 
     /// wire `ProtocolError` → SCS 码。
@@ -359,7 +388,8 @@ mod tests {
                 "SCS-FRAME-005",
                 "SCS-DECODE-001",
                 "SCS-NET-001",
-                "SCS-NET-002"
+                "SCS-NET-002",
+                "SCS-NET-005"
             ]
         );
     }

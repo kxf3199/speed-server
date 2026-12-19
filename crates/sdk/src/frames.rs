@@ -16,6 +16,7 @@ use speedteam_protocol::{
 
 use crate::error::{ErrorCode, ErrorContext, SdkError};
 use crate::frame::{FrameHeader, FrameType, MAGIC_BYTES};
+use crate::retry::{frame_key, is_retryable, RetryLedger, RetryPolicy, RetryState};
 use crate::schema::SchemaHandle;
 
 /// 默认分页行数（ADR §3.9 B）。
@@ -118,6 +119,120 @@ where
     parse_frames_response(&response.body, request.cached_schema_hash)
 }
 
+/// 分页请求失败（含重试状态）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FramesFetchError {
+    pub error: SdkError,
+    pub state: RetryState,
+    /// 整表预算耗尽：调用方应进入 JSON 降级状态（SDK 不请求 `/api/v1`）。
+    pub degraded: bool,
+}
+
+/// `/frames` 重试器（ADR v1.4）。
+///
+/// 跨页共享同一个账本：每帧最多 1 次重试，整表 3 次总预算；
+/// 仅连接失败 / 5xx / 截断 / CRC / 解压失败 / 连接中断可重试，4xx 与协议类硬失败不重试。
+pub struct FramesRetrier {
+    ledger: RetryLedger,
+}
+
+impl FramesRetrier {
+    pub fn new(policy: RetryPolicy) -> Self {
+        Self {
+            ledger: RetryLedger::new(policy),
+        }
+    }
+
+    pub fn state(&self) -> RetryState {
+        self.ledger.state()
+    }
+
+    pub async fn fetch<F, Fut>(
+        &mut self,
+        request: &FramesRequest,
+        transport: F,
+    ) -> Result<FrameStream, FramesFetchError>
+    where
+        F: Fn(FramesHttpRequest) -> Fut,
+        Fut: Future<Output = Result<FramesHttpResponse, SdkError>>,
+    {
+        let url = match request.url() {
+            Ok(url) => url,
+            Err(error) => {
+                return Err(FramesFetchError {
+                    error,
+                    state: self.ledger.state(),
+                    degraded: false,
+                })
+            }
+        };
+        let headers = request.headers();
+
+        loop {
+            let http_request = FramesHttpRequest {
+                url: url.clone(),
+                headers: headers.clone(),
+            };
+            let outcome = match transport(http_request).await {
+                Ok(response) => {
+                    if (200..300).contains(&response.status) {
+                        parse_frames_response(&response.body, request.cached_schema_hash)
+                    } else {
+                        Err(SdkError::new(
+                            ErrorCode::NetHttpStatus,
+                            format!("HTTP {}", response.status),
+                        )
+                        .with_context(
+                            ErrorContext::default().with_http_status(response.status),
+                        ))
+                    }
+                }
+                Err(error) => Err(error),
+            };
+
+            match outcome {
+                Ok(stream) => return Ok(stream),
+                Err(error) => {
+                    let key = frame_key(
+                        request.cached_schema_hash.map(|hash| hash.0),
+                        error.context.row_offset.unwrap_or(request.offset),
+                        error.context.row_count.unwrap_or(0),
+                    );
+                    if !is_retryable(&error) {
+                        return Err(FramesFetchError {
+                            error,
+                            state: self.ledger.state(),
+                            degraded: false,
+                        });
+                    }
+                    if self.ledger.record_retry(&key) {
+                        continue;
+                    }
+                    let degraded = self.ledger.exhausted();
+                    return Err(FramesFetchError {
+                        error,
+                        state: self.ledger.state(),
+                        degraded,
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// 单页重试便捷入口（不跨页共享预算；多页场景用 [`FramesRetrier`]）。
+pub async fn fetch_frames_with_retry<F, Fut>(
+    request: FramesRequest,
+    transport: F,
+    policy: RetryPolicy,
+) -> Result<FrameStream, FramesFetchError>
+where
+    F: Fn(FramesHttpRequest) -> Fut,
+    Fut: Future<Output = Result<FramesHttpResponse, SdkError>>,
+{
+    FramesRetrier::new(policy).fetch(&request, transport).await
+}
+
 /// 解析 `/frames` 响应体（同一帧编码）。
 pub fn parse_frames_response(
     bytes: &[u8],
@@ -140,7 +255,8 @@ pub fn parse_frames_response(
             SdkError::from_protocol(
                 error,
                 ErrorContext::default()
-                    .with_frame(raw.header.frame_index, raw.header.row_offset),
+                    .with_frame(raw.header.frame_index, raw.header.row_offset)
+                    .with_frame_rows(u64::from(raw.header.row_count)),
             )
         })?;
 
@@ -484,5 +600,152 @@ mod tests {
             .url()
             .unwrap_err();
         assert_eq!(error.code, ErrorCode::FrameRowCountInvalid);
+    }
+
+    #[tokio::test]
+    async fn retrier_retries_once_and_tracks_frame_key() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let body = frames_body(0, 10, true);
+        let mut retrier = FramesRetrier::new(RetryPolicy::default());
+        let counter = Arc::clone(&calls);
+        let good = body.clone();
+        let result = retrier
+            .fetch(
+                &FramesRequest::new("http://x", "sales", 0),
+                move |_request| {
+                    let counter = Arc::clone(&counter);
+                    let good = good.clone();
+                    async move {
+                        let attempt = counter.fetch_add(1, Ordering::SeqCst) + 1;
+                        if attempt == 1 {
+                            Ok(FramesHttpResponse {
+                                status: 503,
+                                body: Vec::new(),
+                            })
+                        } else {
+                            Ok(FramesHttpResponse {
+                                status: 200,
+                                body: good,
+                            })
+                        }
+                    }
+                },
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(result.data_frames(), 1);
+        let state = retrier.state();
+        assert_eq!(state.global_retries, 1);
+        assert_eq!(state.frame_attempts_for("0000000000000000:0:0"), 1);
+    }
+
+    #[tokio::test]
+    async fn retrier_exhausts_shared_budget_across_pages() {
+        let mut retrier = FramesRetrier::new(RetryPolicy::new(1, 3));
+        for page in 0..2u64 {
+            let error = retrier
+                .fetch(
+                    &FramesRequest::new("http://x", "sales", page * 500),
+                    |_request| async {
+                        Ok(FramesHttpResponse {
+                            status: 500,
+                            body: Vec::new(),
+                        })
+                    },
+                )
+                .await
+                .unwrap_err();
+            assert!(!error.degraded, "预算未耗尽时不应直接降级");
+        }
+        assert_eq!(retrier.state().global_retries, 2);
+
+        // 第三次重试把预算用满；紧接着的失败应进入 JSON 降级状态。
+        let error = retrier
+            .fetch(
+                &FramesRequest::new("http://x", "sales", 1_000),
+                |_request| async {
+                    Ok(FramesHttpResponse {
+                        status: 503,
+                        body: Vec::new(),
+                    })
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(error.degraded, "整表预算耗尽后应进入 JSON 降级状态");
+        assert!(error.state.exhausted());
+        assert_eq!(error.state.global_retries, 3);
+    }
+
+    #[tokio::test]
+    async fn retrier_does_not_retry_4xx() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&calls);
+        let mut retrier = FramesRetrier::new(RetryPolicy::default());
+        let error = retrier
+            .fetch(
+                &FramesRequest::new("http://x", "sales", 0),
+                move |_request| {
+                    let counter = Arc::clone(&counter);
+                    async move {
+                        counter.fetch_add(1, Ordering::SeqCst);
+                        Ok(FramesHttpResponse {
+                            status: 404,
+                            body: Vec::new(),
+                        })
+                    }
+                },
+            )
+            .await
+            .unwrap_err();
+
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(!error.degraded);
+        assert_eq!(error.state.global_retries, 0);
+        assert_eq!(error.error.code, ErrorCode::NetHttpStatus);
+    }
+
+    #[tokio::test]
+    async fn retrier_retries_connection_interruption() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let body = frames_body(0, 10, true);
+        let counter = Arc::clone(&calls);
+        let good = body.clone();
+        let mut retrier = FramesRetrier::new(RetryPolicy::default());
+        let result = retrier
+            .fetch(
+                &FramesRequest::new("http://x", "sales", 0),
+                move |_request| {
+                    let counter = Arc::clone(&counter);
+                    let good = good.clone();
+                    async move {
+                        let attempt = counter.fetch_add(1, Ordering::SeqCst) + 1;
+                        if attempt == 1 {
+                            Err(SdkError::new(ErrorCode::NetStreamClosed, "connection reset"))
+                        } else {
+                            Ok(FramesHttpResponse {
+                                status: 200,
+                                body: good,
+                            })
+                        }
+                    }
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(result.data_frames(), 1);
+        assert_eq!(retrier.state().global_retries, 1);
     }
 }
