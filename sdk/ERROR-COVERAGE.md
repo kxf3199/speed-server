@@ -1,11 +1,11 @@
 # SDK 错误码分支覆盖清单（v1.0 冻结材料）
 
-- 目录版本：v1.0（26 个 `SCS-*`，wire 15 个码），变更见 [MIGRATION.md](MIGRATION.md)
+- 目录版本：v0.6（27 个 `SCS-*`，wire 15 个码），变更见 [MIGRATION.md](MIGRATION.md)
 - 判定口径：**有行为断言** = 有用例真正触发该分支并断言码（含 detail/context）；**仅映射无断言** = 只验证
   `wire → SCS` 字符串映射，没有驱动真实分支；**未覆盖** = 无任何断言。
 - v1.0 规则：目录内每个码至少 1 条行为断言；只有映射的码必须有「服务端 ERROR 帧 → 对外码 + detail」回放断言。
 
-## 一、SDK 对外错误码（26）
+## 一、SDK 对外错误码（27）
 
 | 码 | 含义 | 状态 | 断言位置 / 行为 |
 | --- | --- | --- | --- |
@@ -13,6 +13,7 @@
 | SCS-SCHEMA-002 | schema 解析失败 | 有行为断言 | `schema.rs` 单测（IPC 截断/非法 metadata）；`schema.test.ts` |
 | SCS-SCHEMA-003 | **仅** schema 版本不支持 | 有行为断言 | `schema.rs::rejects_absent_schema_version`；`schema.test.ts`（version 不支持）；ERROR 帧 `SCHEMA_VERSION_UNSUPPORTED` |
 | SCS-SCHEMA-004 | codec profile / CodecId 不支持 | 有行为断言 | `error.rs::codec_profile_unsupported_is_scs_schema_004`（Rust）；`errors.test.ts::CODEC_PROFILE_UNSUPPORTED 映射 004 并带 codec_id / codec_profile_version`；`decode-worker/schema.test.ts`（rle / 未知 codec） |
+| SCS-SCHEMA-005 | 列描述非法（v0.6 由 004 顺延，号码不复用） | 有行为断言 | `error.rs::invalid_column_description_is_scs_schema_005`（`UnsupportedLogicalType` → 005）；`writer.rs`（profile 决策数与列数不一致 → 005）；`errors.test.ts::v0.6：004 固定为 codec profile，005 为列描述非法` |
 | SCS-FRAME-001 | 帧 magic 非法 | 有行为断言 | `frame.rs::magic_is_compared_bytewise`（Rust）；`errorBranches.test.ts::服务端 ERROR 帧 → 硬失败码`（`PROTOCOL_ERROR`） |
 | SCS-FRAME-002 | 帧协议版本不支持 | 有行为断言 | `errorBranches.test.ts`（`PROTOCOL_VERSION_UNSUPPORTED` 帧回放） |
 | SCS-FRAME-003 | 未知/保留帧类型 | 有行为断言 | `error.rs::unknown_frame_type_from_protocol_is_scs_frame_003`（协议层 `InvalidFrameType(9)` → 003） |
@@ -36,7 +37,7 @@
 | SCS-FALLBACK-003 | JSON 降级失败 | 有行为断言 | `errors.test.ts::toSdkError 保留 SdkError 与 AbortError 语义`；`client.test.ts` 未知错误 |
 | SCS-FALLBACK-004 | 降级被禁用 | 有行为断言 | `errorBranches.test.ts::fallback none + 连接失败 → SCS-FALLBACK-004` |
 
-汇总：**26 / 26 有行为断言，0 仅映射，0 未覆盖**。
+汇总：**27 / 27 有行为断言，0 仅映射，0 未覆盖**。
 
 已移除：`SCS-FRAME-008`（空闲超时），见 [MIGRATION.md §1](MIGRATION.md)。
 
@@ -48,7 +49,7 @@
 | `CODEC_PROFILE_UNSUPPORTED` | **SCS-SCHEMA-004** | 有行为断言 | `decode-worker/schema.test.ts`（rle / 未知 codec / profile 版本）；`errors.test.ts` 映射 + context |
 | `SCHEMA_VERSION_UNSUPPORTED` | SCS-SCHEMA-003 | 有行为断言 | `schema.rs` 单测；`schema.test.ts` |
 | `SCHEMA_HASH_MISMATCH` | SCS-SCHEMA-001 | 有行为断言 | `frames::detects_cached_hash_mismatch`；`schema.test.ts` |
-| `FRAME_TOO_LARGE` | SCS-FRAME-004 | 仅映射无断言 | `errors.test.ts::wire 15 个错误码逐一映射`（无真实超限帧） |
+| `FRAME_TOO_LARGE` | SCS-FRAME-004 | 有行为断言 | `errorBranches.test.ts` ERROR 帧回放（`FRAME_TOO_LARGE` → `switchReason`） |
 | `CHECKSUM_MISMATCH` | SCS-FRAME-005 | 有行为断言 | `retry.test.ts`（CRC 破坏） |
 | `FRAME_ORDER_VIOLATION` | SCS-FRAME-006 | 有行为断言 | `client.test.ts`（乱序帧） |
 | `DECOMPRESS_ERROR` | SCS-DECODE-001 | 有行为断言 | `errorBranches.test.ts` ERROR 帧回放 |
@@ -57,14 +58,13 @@
 | `SERVER_SHUTDOWN` | SCS-NET-005 | 有行为断言 | `errorBranches.test.ts` ERROR 帧回放 |
 | `INTERNAL_ERROR` | SCS-FALLBACK-002 | 有行为断言 | `errorBranches.test.ts` ERROR 帧回放 |
 | `INVALID_QUERY` | SCS-NET-002 | 有行为断言 | `errorBranches.test.ts` ERROR 帧回放 |
-| `DATASET_NOT_FOUND` | SCS-NET-002 | 仅映射无断言 | `errors.test.ts` 全量映射用例 |
-| `DATASET_UNAVAILABLE` | SCS-NET-002 | 仅映射无断言 | `errors.test.ts` 全量映射用例 |
+| `DATASET_NOT_FOUND` | SCS-NET-002 | 有行为断言 | `errorBranches.test.ts` ERROR 帧回放 |
+| `DATASET_UNAVAILABLE` | SCS-NET-002 | 有行为断言 | `errorBranches.test.ts` ERROR 帧回放 |
 
-汇总：**12 有行为断言 / 3 仅映射 / 0 未覆盖**。
+汇总：**15 / 15 有行为断言，0 仅映射，0 未覆盖**。
 
-剩余 3 个「仅映射」不阻塞 v1.0：`FRAME_TOO_LARGE` 需要构造 > 帧上限的响应，`DATASET_NOT_FOUND/UNAVAILABLE`
-需要服务端删除数据集后才能复现，均属运维态，已有明确文案与处置；若 v1.0 冻结要求 100% 行为断言，
-用注入式 HTTP mock 补 3 条即可（成本约 30 行测试）。
+运维态三码（`FRAME_TOO_LARGE`、`DATASET_NOT_FOUND`、`DATASET_UNAVAILABLE`）已用注入式 ERROR 帧 mock
+补齐回放断言，不再有「仅映射无断言」。
 
 ## 三、v1.0 待办
 

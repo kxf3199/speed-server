@@ -11,12 +11,13 @@
 | 迁移 | 业务侧 `switch (code)` 里的 `SCS-FRAME-008` 分支可删除；原先处理「长时间无响应」的逻辑改挂 `SCS-NET-004`（首帧）与 `SCS-NET-005`（流关闭） |
 | wire | 无变化，服务端不会发送 008 对应的新枚举 |
 
-## 2. `SCS-SCHEMA-003` / `SCS-SCHEMA-004` 拆分
+## 2. `SCS-SCHEMA-003` / `SCS-SCHEMA-004` / `SCS-SCHEMA-005` 收口（v0.6）
 
 | 码 | 含义 | 触发 |
 | --- | --- | --- |
 | `SCS-SCHEMA-003` | 仅 `SCHEMA_VERSION_UNSUPPORTED` | schema 版本（IPC metadata `speedteam.schema_version`）不支持 |
 | `SCS-SCHEMA-004` | `CODEC_PROFILE_UNSUPPORTED` | 未知 CodecId、RLE 保留值 4、`codec_profile_version` 不支持 |
+| `SCS-SCHEMA-005` | 列描述非法 | 列定义/逻辑类型不在白名单、profile 与列数不一致等（v0.6 由 004 顺延） |
 
 - 已确认 `ErrorBody.code` 枚举里**已有** `CODEC_PROFILE_UNSUPPORTED`，因此只改 SDK 映射层，不动 wire 枚举值。
 - `codec_id` / `codec_profile_version` 以 `detail` 文本携带（如 `unsupported column codec: rle`、
@@ -24,7 +25,10 @@
   `SdkError.context.codecProfileVersion`；Worker 内部事件同时带结构化字段（进程内协议，不是 wire）。
 - **待架构师确认**：如果希望 `ErrorBody` 增加 `codec_id` / `codec_profile_version` 两个结构化字段，
   那是一次 wire 变更（新增可选字段），本版没有做，需要走 §7.1 版本维度评审。
-- 迁移：原先把 `CODEC_PROFILE_UNSUPPORTED` 当 003 处理的代码改为 004；003 只用于 schema 版本。
+- **v0.6 收口**：`SCS-SCHEMA-004` 固定表示 `CODEC_PROFILE_UNSUPPORTED`；原先占用 004 的「列描述非法」
+  顺延为 `SCS-SCHEMA-005`，**号码不复用**（004 不会被改回列语义）。
+- 迁移：原先把 `CODEC_PROFILE_UNSUPPORTED` 当 003 处理的代码改为 004；003 只用于 schema 版本；
+  原先判断 004 = 列描述非法的业务分支改为 005。
 
 ## 3. `SCS-DECODE-004` 从「保留」变为「已实现 + 可观测」
 
