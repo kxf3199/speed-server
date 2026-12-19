@@ -11,7 +11,7 @@ ADR-0001 的 Rust + pnpm 落地基线。本仓库只实现 **不依赖 ADR v1.1 
 ```
 speedteam/
 ├── Cargo.toml                      # Rust workspace（protocol / dataset / server / bench）
-├── rust-toolchain.toml             # 固定 1.96.0 + rustfmt + clippy
+├── rust-toolchain.toml             # 固定 1.100.1 + rustfmt + clippy
 ├── package.json / pnpm-workspace.yaml
 ├── crates/
 │   ├── protocol/                   # 协议真源：帧头、错误码、codec 声明、TS 生成
@@ -26,7 +26,7 @@ speedteam/
 
 ## 环境要求
 
-- Rust：按 `rust-toolchain.toml` 自动安装（1.96.0，含 rustfmt/clippy）
+- Rust：按 `rust-toolchain.toml` 自动安装（1.100.1，含 rustfmt/clippy）
 - Node.js 22 + pnpm 10.12.4
 - 本地需有 C 链接器（`build-essential`）与常见的 OpenSSL 运行库
 
