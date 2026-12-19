@@ -1,0 +1,21 @@
+[package]
+name = "speedteam-protocol"
+description = "Speedteam 二进制流协议真源：帧头、错误码、codec 声明与 TS 类型生成"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+arrow = { workspace = true }
+crc32fast = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+ts-rs = { workspace = true }
+
+[[bin]]
+name = "export-ts"
+path = "src/bin/export_ts.rs"

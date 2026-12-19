@@ -1,0 +1,17 @@
+[package]
+name = "speedteam-dataset"
+description = "只读数据集访问（Parquet）与会话级固定分帧规划"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+arrow = { workspace = true }
+parquet = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

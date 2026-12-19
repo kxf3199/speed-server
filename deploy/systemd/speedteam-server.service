@@ -1,0 +1,41 @@
+[Unit]
+Description=Speedteam table stream server
+Documentation=file:///srv/speedteam/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=speedteam
+Group=speedteam
+WorkingDirectory=/srv/speedteam
+EnvironmentFile=/etc/speedteam/server.env
+ExecStart=/srv/speedteam/bin/speedteam-server
+Restart=always
+RestartSec=2
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+# 单实例；日志走 stdout 由 journald 收集
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=speedteam-server
+
+# 数据目录只读，进程不写盘
+ReadOnlyPaths=/srv/speedteam/fixtures
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+# 单机验证目标：8 vCPU / 16 GB
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

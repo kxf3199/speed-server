@@ -1,0 +1,244 @@
+//! 服务端配置：全部来自环境变量，启动即校验。
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use speedteam_dataset::{FramePlanner, PlannerError, FIRST_FRAME_ROWS};
+
+pub const ENV_BIND: &str = "SPEEDTEAM_BIND";
+pub const ENV_DATA_ROOT: &str = "SPEEDTEAM_DATA_ROOT";
+pub const ENV_TABLE_STREAM_ENABLED: &str = "SPEEDTEAM_TABLE_STREAM_ENABLED";
+pub const ENV_FRAME_ROWS: &str = "SPEEDTEAM_FRAME_ROWS";
+pub const ENV_FIRST_FRAME_ROWS: &str = "SPEEDTEAM_FIRST_FRAME_ROWS";
+pub const ENV_HEARTBEAT_INTERVAL: &str = "SPEEDTEAM_HEARTBEAT_INTERVAL";
+pub const ENV_STREAM_WRITE_TIMEOUT: &str = "SPEEDTEAM_STREAM_WRITE_TIMEOUT";
+
+const DEFAULT_BIND: &str = "0.0.0.0:8088";
+const DEFAULT_DATA_ROOT: &str = "/srv/speedteam/fixtures";
+const DEFAULT_HEARTBEAT_SECS: u64 = 10;
+const DEFAULT_WRITE_TIMEOUT_SECS: u64 = 300;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerConfig {
+    pub bind: SocketAddr,
+    pub data_root: PathBuf,
+    /// 对应预留开关 `table_stream.enabled`。
+    pub table_stream_enabled: bool,
+    /// 会话级固定帧行数（[500, 4000]）。
+    pub frame_rows: usize,
+    /// `/stream` 首帧行数，定稿口径为固定 1,000。
+    pub first_frame_rows: usize,
+    pub heartbeat_interval: Duration,
+    pub stream_write_timeout: Duration,
+}
+
+impl ServerConfig {
+    pub fn from_env() -> Result<Self, ConfigError> {
+        Self::from_lookup(|key| std::env::var(key).ok())
+    }
+
+    /// 便于测试的注入口；只接受显式给定的值，未给定的取默认。
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+        let bind_raw = lookup(ENV_BIND).unwrap_or_else(|| DEFAULT_BIND.to_string());
+        let bind = bind_raw
+            .parse::<SocketAddr>()
+            .map_err(|_| ConfigError::InvalidValue {
+                key: ENV_BIND,
+                value: bind_raw.clone(),
+                expected: "ip:port",
+            })?;
+
+        let data_root =
+            PathBuf::from(lookup(ENV_DATA_ROOT).unwrap_or_else(|| DEFAULT_DATA_ROOT.to_string()));
+
+        let table_stream_enabled = match lookup(ENV_TABLE_STREAM_ENABLED) {
+            None => true,
+            Some(raw) => parse_bool(&raw).ok_or(ConfigError::InvalidValue {
+                key: ENV_TABLE_STREAM_ENABLED,
+                value: raw,
+                expected: "true|false",
+            })?,
+        };
+
+        let frame_rows = match lookup(ENV_FRAME_ROWS) {
+            None => speedteam_dataset::DEFAULT_FRAME_ROWS,
+            Some(raw) => raw
+                .parse::<usize>()
+                .map_err(|_| ConfigError::InvalidValue {
+                    key: ENV_FRAME_ROWS,
+                    value: raw.clone(),
+                    expected: "500..=4000",
+                })?,
+        };
+        FramePlanner::new(frame_rows)?;
+
+        let first_frame_rows = match lookup(ENV_FIRST_FRAME_ROWS) {
+            None => FIRST_FRAME_ROWS,
+            Some(raw) => {
+                let rows = raw
+                    .parse::<usize>()
+                    .map_err(|_| ConfigError::InvalidValue {
+                        key: ENV_FIRST_FRAME_ROWS,
+                        value: raw.clone(),
+                        expected: "1000",
+                    })?;
+                if rows != FIRST_FRAME_ROWS {
+                    return Err(ConfigError::FirstFrameRowsLocked(rows));
+                }
+                rows
+            }
+        };
+
+        let heartbeat_interval = parse_secs(
+            lookup(ENV_HEARTBEAT_INTERVAL),
+            ENV_HEARTBEAT_INTERVAL,
+            DEFAULT_HEARTBEAT_SECS,
+        )?;
+        let stream_write_timeout = parse_secs(
+            lookup(ENV_STREAM_WRITE_TIMEOUT),
+            ENV_STREAM_WRITE_TIMEOUT,
+            DEFAULT_WRITE_TIMEOUT_SECS,
+        )?;
+
+        Ok(Self {
+            bind,
+            data_root,
+            table_stream_enabled,
+            frame_rows,
+            first_frame_rows,
+            heartbeat_interval,
+            stream_write_timeout,
+        })
+    }
+
+    pub fn for_tests(data_root: &Path) -> Self {
+        Self {
+            bind: "127.0.0.1:0".parse().expect("valid test bind address"),
+            data_root: data_root.to_path_buf(),
+            table_stream_enabled: true,
+            frame_rows: speedteam_dataset::DEFAULT_FRAME_ROWS,
+            first_frame_rows: FIRST_FRAME_ROWS,
+            heartbeat_interval: Duration::from_secs(10),
+            stream_write_timeout: Duration::from_secs(300),
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum ConfigError {
+    #[error("invalid value for {key}: `{value}` (expected {expected})")]
+    InvalidValue {
+        key: &'static str,
+        value: String,
+        expected: &'static str,
+    },
+    #[error("first frame rows fixed at 1000, got {0}")]
+    FirstFrameRowsLocked(usize),
+    #[error(transparent)]
+    Planner(#[from] PlannerError),
+}
+
+fn parse_bool(raw: &str) -> Option<bool> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" | "on" => Some(true),
+        "false" | "0" | "no" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+/// 接受纯秒数或 `10s` / `300s` 形式。
+fn parse_secs(
+    raw: Option<String>,
+    key: &'static str,
+    default_secs: u64,
+) -> Result<Duration, ConfigError> {
+    let Some(raw) = raw else {
+        return Ok(Duration::from_secs(default_secs));
+    };
+    let trimmed = raw.trim().trim_end_matches('s');
+    let secs = trimmed
+        .parse::<u64>()
+        .map_err(|_| ConfigError::InvalidValue {
+            key,
+            value: raw.clone(),
+            expected: "seconds, e.g. 10s",
+        })?;
+    if secs == 0 {
+        return Err(ConfigError::InvalidValue {
+            key,
+            value: raw,
+            expected: "> 0 seconds",
+        });
+    }
+    Ok(Duration::from_secs(secs))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lookup(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let owned: Vec<(String, String)> = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        move |key| owned.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+    }
+
+    #[test]
+    fn defaults_match_adr() {
+        let config = ServerConfig::from_lookup(|_| None).unwrap();
+        assert_eq!(config.bind.port(), 8088);
+        assert_eq!(config.data_root, PathBuf::from("/srv/speedteam/fixtures"));
+        assert!(config.table_stream_enabled);
+        assert_eq!(config.frame_rows, 2_000);
+        assert_eq!(config.first_frame_rows, 1_000);
+        assert_eq!(config.heartbeat_interval, Duration::from_secs(10));
+        assert_eq!(config.stream_write_timeout, Duration::from_secs(300));
+    }
+
+    #[test]
+    fn parses_all_env_overrides() {
+        let config = ServerConfig::from_lookup(lookup(&[
+            (ENV_BIND, "127.0.0.1:9000"),
+            (ENV_DATA_ROOT, "/tmp/fixtures"),
+            (ENV_TABLE_STREAM_ENABLED, "false"),
+            (ENV_FRAME_ROWS, "500"),
+            (ENV_HEARTBEAT_INTERVAL, "5s"),
+            (ENV_STREAM_WRITE_TIMEOUT, "120"),
+        ]))
+        .unwrap();
+        assert_eq!(config.bind, "127.0.0.1:9000".parse().unwrap());
+        assert_eq!(config.data_root, PathBuf::from("/tmp/fixtures"));
+        assert!(!config.table_stream_enabled);
+        assert_eq!(config.frame_rows, 500);
+        assert_eq!(config.heartbeat_interval, Duration::from_secs(5));
+        assert_eq!(config.stream_write_timeout, Duration::from_secs(120));
+    }
+
+    #[test]
+    fn rejects_frame_rows_out_of_range() {
+        let err = ServerConfig::from_lookup(lookup(&[(ENV_FRAME_ROWS, "100")])).unwrap_err();
+        assert!(matches!(err, ConfigError::Planner(_)));
+    }
+
+    #[test]
+    fn rejects_changed_first_frame_rows() {
+        let err = ServerConfig::from_lookup(lookup(&[(ENV_FIRST_FRAME_ROWS, "2000")])).unwrap_err();
+        assert_eq!(err, ConfigError::FirstFrameRowsLocked(2_000));
+    }
+
+    #[test]
+    fn rejects_invalid_values() {
+        for (key, value) in [
+            (ENV_BIND, "not-an-addr"),
+            (ENV_TABLE_STREAM_ENABLED, "maybe"),
+            (ENV_FRAME_ROWS, "abc"),
+            (ENV_HEARTBEAT_INTERVAL, "0s"),
+        ] {
+            let err = ServerConfig::from_lookup(lookup(&[(key, value)])).unwrap_err();
+            assert!(matches!(err, ConfigError::InvalidValue { .. }));
+        }
+    }
+}

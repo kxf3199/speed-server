@@ -1,0 +1,5 @@
+[toolchain]
+# 固定工具链版本，避免本地与 CI 因 minor 升级产生 fmt/clippy 抖动。
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

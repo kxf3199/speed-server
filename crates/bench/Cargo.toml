@@ -1,0 +1,17 @@
+[package]
+name = "speedteam-bench"
+description = "帧层与 codec 微基准骨架（不含在线自适应逻辑）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+speedteam-protocol = { path = "../protocol" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[[bin]]
+name = "bench-report"
+path = "src/bin/bench_report.rs"
