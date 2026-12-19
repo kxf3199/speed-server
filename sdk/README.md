@@ -94,10 +94,17 @@ for await (const frame of session.frames()) {
 session.close();
 ```
 
-- 首帧 5 s 超时 → 自动走 `/frames`，**不占**重试预算。
-- 每帧 1 次、整表 3 次共享预算；仅连接失败 / 5xx / 截断 / CRC / 解压失败可重试。
-- 不做流内重试：重试统一从最后完整帧的下一行走 `/frames`。
-- `abort()` 立即结束，不重试、不计预算。
+- **流式连接不重开**：流内可重试错误关闭连接，从最后完整帧的
+  `row_offset + row_count` 切到 `/frames`，整会话只切一次，切换不计预算。
+- `/frames` 每帧最多 1 次重试（共 2 次尝试）；整表共享 3 次预算。
+- 仅连接失败 / 5xx / 中断 / 截断 / CRC / 解压失败可重试；
+  4xx、`SCHEMA_VERSION_UNSUPPORTED`、`SCHEMA_HASH_MISMATCH`、`PROTOCOL_*` 不重试。
+- 5 s 首帧超时直接走 `/frames`，不计预算；`abort()` 立即结束，不重试、不计预算。
+- 预算耗尽进入 JSON 降级状态：`session.mode === 'json'`、`session.degraded === true`，
+  并通过 `onDegrade` 回调发出 `{ reason, state, lastError }` 信号；
+  服务端 `/api/v1` 尚未接线，客户端**不请求该端点**。
+- 重试状态为 `session.retryState`：按 `frameKey` 的 `frameAttempts` + `globalRetries`。
+- SDK 只在连接层做上述策略；不修改已有 `apps/web` 的演示重连逻辑。
 
 ### 3.3 TS：单独使用 `/frames`
 
@@ -112,6 +119,22 @@ const page = await fetchFramesPage({
 参数固定 `offset` + `frame_rows`（`[500, 4000]`），客户端并发上限 3；响应恒为
 `SCHEMA（可选）+ 1 个 DATA + END`，越界/空数据无 DATA。
 
+### 3.4 Rust：`/frames` 重试（与 TS 同口径）
+
+```rust
+use speed_stream::{FramesRequest, FramesRetrier, RetryPolicy};
+
+let mut retrier = FramesRetrier::new(RetryPolicy::default()); // 每帧 1 次、整表 3 次
+let stream = retrier
+    .fetch(&FramesRequest::new(base_url, "sales", 2_000), |http| async move {
+        // 调用方注入 HTTP 客户端，返回 FramesHttpResponse { status, body }
+        transport(http).await
+    })
+    .await?; // Err(FramesFetchError) 时看 degraded 判断是否应进入 JSON 降级状态
+```
+
+`FramesRetrier` 跨页复用同一个账本；`fetch_frames_with_retry` 是单页便捷入口。
+
 ## 4. 稳定级别
 
 对齐契约 §1，**标为「0.x 可能破坏」的不要对外承诺稳定**：
@@ -120,7 +143,7 @@ const page = await fetchFramesPage({
 | --- | --- |
 | 计划稳定（计划进入 v1） | `FrameHeader`、`PayloadPrefix`、帧类型 / 错误码 / END 原因等静态信封、`SUPPORTED_SCHEMA_VERSIONS`、`./generated` |
 | 0.x 可能破坏 | `SchemaHandle`、`CodecProfile`、`FrameConfig`、`SdkError`、`ERROR_CATALOG`、`createStreamClient`、`loadSchema` / `getSchemaCache` |
-| staging（实验，随时改） | `StreamWriter`、`FrameObserver`、`fetch_frames`、`createArrowDecoder`、`retry` 调度细节 |
+| staging（实验，随时改） | `StreamWriter`、`FrameObserver`、`fetch_frames` / `FramesRetrier`、`createArrowDecoder`、`retryState` / `onDegrade` |
 
 wire 口径（magic、小端、36 B 头、crc32 范围、12 B 前缀、codec 集合、`/frames` 语义）
 不属于可变 API，任何改动必须先改 ADR。
@@ -130,9 +153,9 @@ wire 口径（magic、小端、36 B 头、crc32 范围、12 B 前缀、codec 集
 Rust（`cargo test -p speed-stream`）：
 
 ```
-unittests src/lib.rs  23 passed
+unittests src/lib.rs  29 passed
 tests/golden.rs        4 passed
-合计                  27 passed
+合计                  33 passed
 ```
 
 回归（本轮未改动的协议/数据集）：
@@ -149,8 +172,8 @@ protocol-ts      3 passed
 decode-worker   14 passed
 table           13 passed
 apps/web         4 passed
-stream-client   18 passed
-合计            52 passed
+stream-client   24 passed
+合计            58 passed
 ```
 
 其它：
@@ -207,9 +230,11 @@ cargo run -p speed-stream --example gen_fixtures
 
 ## 7. 未完成边界
 
-1. **JSON v1 兜底未实现**：降级链止步 `/frames`；`fallback: 'json'` 最终以 `SCS-FALLBACK-003` 结束。
+1. **JSON v1 兜底未实现**：降级链止步 `/frames`。预算耗尽只进入 JSON 降级**状态**并发信号，
+   服务端 `/api/v1` 布线后由业务侧接入；SDK 不请求不存在的端点。
 2. **服务端队列容量仍为 2**：规格写 4，ADR 无数字；SDK 的 `queue_depth` 默认 4 仅是配置值，未改服务端。
-3. **重试预算是 SDK 策略**：ADR §3.6/§9.3 原文为「重开一次」，与规格的帧级预算不同，需架构师确认（CONFLICTS §1.5）。
+3. **重试口径已按 ADR v1.4 对齐**：流不重开、单帧 1 次、整表 3 次、耗尽转 JSON 降级；
+   Rust 侧 `FramesRetrier` 与 TS 侧共享同一语义（见 CONFLICTS §1.5）。
 4. **Rust 侧不内置 HTTP 客户端**：`fetch_frames` 通过注入 future 调用方自带的 HTTP 栈，避免给 SDK 引入重依赖。
 5. **分页行数固定 2000**：`session` 尚未暴露 `frame_rows` 配置；预取 2/3 帧、±3 窗口属 UI 侧，SDK 只提供顺序帧与背压。
 6. **未发布 npm 包**：TS 包以 `workspace:*` 与源码入口交付，`decoder.worker.ts` 需由消费方打包器产出独立 chunk（`workerUrl` 可覆盖）；正式发布前需补库构建与 peer 约束。

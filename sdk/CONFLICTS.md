@@ -25,7 +25,7 @@
 | 11 | `/frames` 响应构成 | 「可选 SCHEMA + 1 个 DATA」；仅越界/空数据提到 END | **SCHEMA(可选) + DATA + END** 总是包含 END；hash 命中省 SCHEMA（ADR §3.9 B；`routes/frames.rs` 实现） | **规格漏写 END** | 按 ADR 实现与解析；见 §1.4 |
 | 12 | `/frames` 参数 | `offset` + `frame_rows`（[500,4000]），禁止 `limit` | 同（ADR §3.9 B） | **一致** | 参数名固定 `frame_rows` |
 | 13 | `/frames` 并发 | 客户端最多 3 个并发 | ADR 未给数字；服务端无状态 | **规格补充** | TS 降级通道内部限制并发 ≤3 |
-| 14 | 重试预算 | 每帧 1 次（共 2 次尝试）+ 整表 3 次共享；仅五类可重试；**不做流内重试**；abort 不计；5 s 首帧不重试 | ADR §3.6：`retryable=true` 最多**重开 1 次**；§9.3：重开一次后转 `/frames`；M3 实现为单个 `retried` 标志（全局仅 1 次重开） | **差异（客户端策略）** | SDK 按规格实现帧级预算；与 ADR 的「重开一次」关系见 §1.5，需架构师确认 |
+| 14 | 重试预算 | 每帧 1 次（共 2 次尝试）+ 整表 3 次共享；仅五类可重试；**不做流内重试**；abort 不计；5 s 首帧不重试 | ADR v1.4（架构师确认）：流不重开、单帧 1 次、整表 3 次、耗尽转 JSON 降级；非可重试含 4xx 与协议/版本/哈希类 | **已对齐** | 按 ADR v1.4 实现，见 §1.5 |
 | 15 | 服务端有界队列 | `queue_depth` 默认 **4 帧**（§2.5、§8.7） | ADR 无数字（仅 TCP 背压 §2.3）；实现 `PRODUCER_QUEUE = 2`（`crates/server/src/stream/mod.rs`） | **冲突（非 wire）** | 不改服务端；SDK 写入端默认 4 并显式标注实际为 2；见 §1.6 |
 | 16 | 帧头结构是否含 magic | `FrameHeader.magic: [u8;4]` | ADR：结构体**不含** magic，encode 写、decode 校验 | **API 形态差异（wire 不变）** | SDK 结构体含 magic（恒为 `STRM`，编码前校验）；见 §1.7 |
 | 17 | 错误码体系 | 对外 `SCS-SCHEMA/FRAME/DECODE/NET/FALLBACK-00x` | wire 与 ERROR 帧用 ADR `ErrorCode`（SCREAMING_SNAKE_CASE） | **两套并存，非 wire 冲突** | SDK 对外用 SCS 目录，内部 1:1 映射 ADR 码；见 §1.8 |
@@ -79,9 +79,13 @@
   1. 规格是**帧粒度预算**（按行区间重取），ADR 是**流级重开一次**；
   2. 规格明确「不做流内重试」，ADR 的「重开流」若从原 `from` 重放则违反规格；
   3. 规格允许 CRC/解压失败重试 1 次，现有实现直接放弃。
-- 处理（本轮）：
-  - SDK TS 客户端按规格实现：`perFrame=1`、`total=3`、仅五类可重试；重试手段统一为「从最后完整帧下一行走 `/frames`」，不做流内重放；abort 与 5 s 首帧超时不占预算。
-  - 保留 ADR 语义中的「流中断后可重开一次」作为可配置上限（默认 `total=3` 内），并在 README 标注该点在 ADR 中无对应条目，**需架构师确认是否把 ADR §3.6/§9.3 的措辞升级为帧级预算**。
+- 处理（ADR v1.4 已确认）：
+  - 流式连接**不重开**；流内可重试错误关闭连接，从最后完整帧 `row_offset + row_count` 切 `/frames`，整个会话只切一次，切换不计预算。
+  - `/frames` 每帧最多 1 次重试（共 2 次尝试）；整表共享 3 次预算；仅连接失败 / 5xx / 截断 / CRC / 解压失败 / 连接中断可重试。
+  - 预算耗尽进入 JSON 降级状态并发提示信号；`/api/v1` 未接线，客户端不请求该端点。
+  - 4xx、`SCHEMA_VERSION_UNSUPPORTED`、`SCHEMA_HASH_MISMATCH`、`PROTOCOL_*` 不重试。
+  - abort 与 5 s 首帧超时不占预算；首帧超时直接走 `/frames`。
+  - 状态为按 `frameKey` 的 `frameAttempts` + `globalRetries`。
   - 未改 ADR 文档，也未改现有 `apps/web` 演示逻辑（避免回归）。
 
 ### 1.6 服务端有界队列 4 帧 vs 实现容量 2
@@ -125,7 +129,7 @@
 | P0 | §1.2 帧类型枚举值 | 规格回改为 ADR 的 `1..5`，否则任何人都可能照规格写出错误实现 |
 | P0 | §1.3 `frame_index` 起点 | 规格回改为「从 0」 |
 | P1 | §1.4 `/frames` 正常响应含 END | 规格补 END，或明确「END 可忽略」 |
-| P1 | §1.5 重试预算 vs ADR 重开一次 | 架构师确认是否以规格的帧级预算为准，并同步 ADR §3.6/§9.3 |
+| P1 | §1.5 重试预算 vs ADR 重开一次 | 已在 ADR v1.4 确认：流不重开、单帧 1 次、整表 3 次、耗尽转 JSON 降级；SDK 已按此实现 |
 | P2 | §1.6 队列容量 4 vs 实现 2 | 确认目标值；若无内存预算依据，建议规格改为「实现相关，参考值 2」 |
 | P2 | §1.1 `meta` 命名 | 规格统一为 `uncompressed_len`，并修正对 ADR §3.1 的引用为 §3.2 |
 | P2 | §1.8 错误码双体系 | 明确 SCS-* 仅为 SDK 对外目录，wire 保持 ADR 码 |
