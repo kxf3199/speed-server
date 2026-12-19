@@ -47,7 +47,7 @@ speedteam/
 
 契约版本：**v1.0（已冻结）**，文件 `SDK需求与接口契约_v1.0.md`（原 `_草案v0.12`）。
 §7.4 冻结 36 B 帧头、12 B 前缀、帧类型 1–5、CRC 范围、`from`/`offset`、16 个入口与错误码语义；
-§7.5 正式留档引用 [BENCH-PROFILE-V3.md](BENCH-PROFILE-V3.md)（提交 `eedc963`）；§7.6 环境偏差见该文件 §八。
+§7.5 正式留档引用 [BENCH-PROFILE-V3.md](BENCH-PROFILE-V3.md)（提交 `ae82853` / `6246078`）；§7.6 环境偏差见该文件 §八。
 
 
 | 契约 §2（Rust） | 实现 | 契约 §4（TS） | 实现 |
