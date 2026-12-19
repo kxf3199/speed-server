@@ -22,6 +22,7 @@ import { createArrowDecoder, type ArrowDecoder } from './decoder.ts';
 import { SdkError, fromWireCode, toSdkError } from './errors.ts';
 import { FrameStreamParser, type StreamFrame } from './frameStream.ts';
 import { fetchFramesPage, type FramesPage } from './frames.ts';
+import { FrameWindow, PrefetchController } from './prefetch.ts';
 import { schemaFromReady, getSchemaCache, type CachedSchema, type SchemaCache } from './schema.ts';
 
 export const STREAM_ACCEPT = 'application/vnd.speedteam.arrow-stream;v=1';
@@ -58,7 +59,6 @@ export interface ClientConfig {
   firstFrameTimeoutMs?: number;
   fallback?: 'auto' | 'paged' | 'json' | 'none';
   retry?: RetryConfig;
-  window?: { before?: number; after?: number };
   decoder?: { worker?: boolean; workerUrl?: string };
   /** 预算耗尽、进入 JSON 降级时触发（仅状态与信号，不发请求）。 */
   onDegrade?: (signal: DegradeSignal) => void;
@@ -115,7 +115,6 @@ interface ResolvedConfig {
   firstFrameTimeoutMs: number;
   fallback: 'auto' | 'paged' | 'json' | 'none';
   retry: Required<RetryConfig>;
-  window: { before: number; after: number };
   decoder: { worker?: boolean; workerUrl?: string };
   onDegrade?: (signal: DegradeSignal) => void;
 }
@@ -263,7 +262,6 @@ function resolveConfig(config: Partial<ClientConfig> | undefined): ResolvedConfi
     firstFrameTimeoutMs,
     fallback: config?.fallback ?? 'auto',
     retry,
-    window: { before: config?.window?.before ?? 3, after: config?.window?.after ?? 3 },
     decoder: config?.decoder ?? {},
     onDegrade: config?.onDegrade,
   };
@@ -276,6 +274,8 @@ class StreamSessionImpl implements StreamSession {
   private readonly decoder: ArrowDecoder;
   private readonly cache: SchemaCache;
   private readonly budget: RetryBudget;
+  private readonly prefetch = new PrefetchController();
+  private readonly retained = new FrameWindow();
   private controller: AbortController | null = null;
   private reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   private modeValue: 'stream' | 'paged' | 'json' = 'stream';
@@ -389,6 +389,7 @@ class StreamSessionImpl implements StreamSession {
     }
     const item = this.queue.shift();
     if (item !== undefined) {
+      this.markConsumed(item);
       this.signalDrain();
       return item;
     }
@@ -418,6 +419,8 @@ class StreamSessionImpl implements StreamSession {
     this.aborted = true;
     this.abortStream();
     this.finished = true;
+    this.retained.clear();
+    this.prefetch.reset();
     for (const waiter of this.waiters.splice(0)) {
       waiter.resolve(null);
     }
@@ -435,6 +438,8 @@ class StreamSessionImpl implements StreamSession {
     this.inFlight = [];
     this.pendingDecodes = 0;
     this.failedFrameKey = null;
+    this.retained.clear();
+    this.prefetch.reset();
     this.failure = null;
     this.finished = false;
     this.finishRequested = false;
@@ -479,6 +484,11 @@ class StreamSessionImpl implements StreamSession {
           event.rowOffset + event.rowCount,
         );
         const frame = this.mapDecoded(event);
+        this.retained.push({
+          frameKey: frame.frameKey,
+          rowOffset: frame.rowOffset,
+          rowCount: frame.rowCount,
+        });
         const key = `${event.rowOffset}:${event.rowCount}`;
         const result: FrameResult = {
           header: this.headersByKey.get(key),
@@ -508,6 +518,10 @@ class StreamSessionImpl implements StreamSession {
       onEnd: (event) => {
         if (event.reason === 'error') {
           this.fail(new SdkError('SCS-FALLBACK-002', 'stream ended with reason=error'));
+          return;
+        }
+        if (this.modeValue === 'paged') {
+          // /frames 每页都带 END；会话结束由「该页无 DATA」决定。
           return;
         }
         if (this.failedFrameKey !== null) {
@@ -578,14 +592,21 @@ class StreamSessionImpl implements StreamSession {
   private enqueue(result: FrameResult): void {
     const waiter = this.waiters.shift();
     if (waiter !== undefined) {
+      this.markConsumed(result);
       waiter.resolve(result);
       return;
     }
     this.queue.push(result);
   }
 
+  /** 消费一帧：更新预取目标与 ±3 帧保留窗口。 */
+  private markConsumed(result: FrameResult): void {
+    this.prefetch.onConsume(result.frame.rowOffset, result.frame.rowCount);
+    this.retained.advanceTo(result.frame.frameKey);
+  }
+
   private signalDrain(): void {
-    if (this.queue.length < this.config.window.after + 1) {
+    if (this.queue.length < this.prefetch.targetFrames) {
       for (const resolve of this.drainWaiters.splice(0)) {
         resolve();
       }
@@ -593,7 +614,7 @@ class StreamSessionImpl implements StreamSession {
   }
 
   private waitForWindow(): Promise<void> {
-    if (this.queue.length < this.config.window.after + 1) {
+    if (this.queue.length < this.prefetch.targetFrames) {
       return Promise.resolve();
     }
     return new Promise<void>((resolve) => this.drainWaiters.push(resolve));
@@ -928,6 +949,8 @@ class StreamSessionImpl implements StreamSession {
     this.abortStream();
     this.finished = true;
     this.finishRequested = true;
+    this.retained.clear();
+    this.prefetch.reset();
     this.degradeSignalValue = {
       reason: 'retry_budget_exhausted',
       state: this.budget.snapshot(),
@@ -944,6 +967,7 @@ class StreamSessionImpl implements StreamSession {
     this.failure = error;
     this.finished = true;
     this.abortStream();
+    this.retained.clear();
     this.ready?.reject(error);
     for (const waiter of this.waiters.splice(0)) {
       waiter.reject(error);

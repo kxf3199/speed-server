@@ -156,6 +156,15 @@ test('预算耗尽：共享 3 次后进入 JSON 降级并发信号，不请求 /
         },
       });
       const session = await client.open('sales', { mode: 'paged' });
+      // 预取有界，需要持续消费才能推进到预算耗尽。
+      void (async () => {
+        while (!session.degraded) {
+          const frame = await session.next();
+          if (frame === null) {
+            break;
+          }
+        }
+      })();
       await waitFor(() => session.degraded);
       assert.equal(session.mode, 'json');
       assert.equal(session.retryState.globalRetries, 3);

@@ -38,6 +38,18 @@ export { FRAMES_ACCEPT, fetchFramesPage, parseFramesResponse } from './frames.ts
 export type { FramesPage, FramesPageRequest, ParsedFramesResponse } from './frames.ts';
 
 export {
+  FAST_SCROLL_SCREENS_PER_SECOND,
+  FrameWindow,
+  MAX_RETAINED_FRAMES,
+  PREFETCH_FRAMES_FAST,
+  PREFETCH_FRAMES_NORMAL,
+  PrefetchController,
+  WINDOW_RADIUS,
+  estimateScreensPerSecond,
+} from './prefetch.ts';
+export type { WindowFrame } from './prefetch.ts';
+
+export {
   SUPPORTED_SCHEMA_VERSIONS,
   getSchemaCache,
   loadSchema,
