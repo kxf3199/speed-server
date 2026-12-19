@@ -18,6 +18,7 @@ import type {
   LogicalTypeMeta,
   SchemaColumnStats,
 } from '@speedteam/protocol-ts';
+import { codecIdFromName, codecNameFromId } from '@speedteam/protocol-ts';
 
 interface StatsColumnWire {
   column_index: number;
@@ -33,7 +34,6 @@ interface StatsWire {
   columns?: StatsColumnWire[];
 }
 
-const CODECS: readonly CodecName[] = ['plain', 'dictionary', 'delta'];
 const RULES: readonly CodecRule[] = ['r1', 'r2', 'r3', 'r4'];
 
 function readU32(bytes: Uint8Array, offset: number): number {
@@ -80,16 +80,25 @@ function metadataValue(
   return metadata?.get(key);
 }
 
-function codecOf(metadata: Map<string, string> | undefined): CodecName {
+/** 列 metadata → codec；rle（4）与任何未知值硬报错，不按 plain 降级。 */
+export function codecFromMetadata(metadata: Map<string, string> | undefined): CodecName {
   const codec = metadataValue(metadata, 'speedteam.codec');
-  if (codec === undefined || !CODECS.includes(codec as CodecName)) {
+  if (codec === undefined) {
     throw new DecodeError(
       'CODEC_PROFILE_UNSUPPORTED',
-      `unsupported column codec: ${codec ?? '<missing>'}`,
+      'unsupported column codec: <missing>',
       false,
     );
   }
-  return codec as CodecName;
+  try {
+    return codecNameFromId(codecIdFromName(codec));
+  } catch {
+    throw new DecodeError(
+      'CODEC_PROFILE_UNSUPPORTED',
+      `unsupported column codec: ${codec}`,
+      false,
+    );
+  }
 }
 
 function unitOf(unit: TimeUnit | undefined): 's' | 'ms' | 'us' | 'ns' {
@@ -224,7 +233,7 @@ export function parseSchemaPayload(body: Uint8Array, hashHex: string): ParsedSch
     return {
       index,
       name: field.name,
-      codec: codecOf(field.metadata),
+      codec: codecFromMetadata(field.metadata),
       logicalType,
       typeMeta,
       rule,

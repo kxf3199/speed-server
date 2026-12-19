@@ -43,13 +43,30 @@ impl CodecId {
         self as u8
     }
 
+    /// 枚举解码用：仅 1/2/3；`4`（rle 保留值）与未知值均返回 `None`。
     pub const fn from_u8(raw: u8) -> Option<Self> {
         match raw {
             1 => Some(Self::Plain),
             2 => Some(Self::Dictionary),
             3 => Some(Self::Delta),
-            4 => Some(Self::Rle),
             _ => None,
+        }
+    }
+
+    /// 严格解析线上 CodecId：只接受 1/2/3，其余（含 4）一律报错。
+    pub fn try_from_wire(raw: u8) -> Result<Self, ProtocolError> {
+        match raw {
+            1 => Ok(Self::Plain),
+            2 => Ok(Self::Dictionary),
+            3 => Ok(Self::Delta),
+            4 => Err(ProtocolError::UnsupportedCodec {
+                column: String::new(),
+                value: "rle".to_string(),
+            }),
+            other => Err(ProtocolError::UnsupportedCodec {
+                column: String::new(),
+                value: other.to_string(),
+            }),
         }
     }
 
@@ -171,11 +188,31 @@ mod tests {
         assert_eq!(CodecId::Dictionary.as_u8(), 2);
         assert_eq!(CodecId::Delta.as_u8(), 3);
         assert_eq!(CodecId::Rle.as_u8(), 4);
-        for codec in CodecId::ALL {
+        for codec in [CodecId::Plain, CodecId::Dictionary, CodecId::Delta] {
             assert_eq!(CodecId::from_u8(codec.as_u8()), Some(codec));
+            assert_eq!(CodecId::try_from_wire(codec.as_u8()).unwrap(), codec);
         }
         assert_eq!(CodecId::from_u8(0), None);
+        assert_eq!(CodecId::from_u8(4), None, "rle 是保留值，不得解为可用 codec");
         assert_eq!(CodecId::from_u8(5), None);
+    }
+
+    #[test]
+    fn wire_ids_reject_rle_and_unknown_values() {
+        assert_eq!(
+            CodecId::try_from_wire(4).unwrap_err(),
+            ProtocolError::UnsupportedCodec {
+                column: String::new(),
+                value: "rle".to_string(),
+            }
+        );
+        assert_eq!(
+            CodecId::try_from_wire(9).unwrap_err(),
+            ProtocolError::UnsupportedCodec {
+                column: String::new(),
+                value: "9".to_string(),
+            }
+        );
     }
 
     #[test]

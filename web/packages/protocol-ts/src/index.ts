@@ -6,6 +6,7 @@
 
 export type { CodecId } from './generated/CodecId.js';
 export { CODEC_ID } from './generated/CodecId.js';
+export { SUPPORTED_CODEC_IDS, codecIdFromName, codecNameFromId } from './codec.js';
 export type { EndBody } from './generated/EndBody.js';
 export type { EndReason } from './generated/EndReason.js';
 export type { ErrorBody } from './generated/ErrorBody.js';

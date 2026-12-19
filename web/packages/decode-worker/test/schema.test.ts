@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { parseSchemaPayload } from '../src/schemaParser.ts';
+import { codecFromMetadata, parseSchemaPayload } from '../src/schemaParser.ts';
 
 const schemaMessage = new Uint8Array(
   readFileSync(new URL('./fixtures/schema_msg.bin', import.meta.url)),
@@ -21,6 +21,23 @@ function buildPayload(stats: Uint8Array | null): Uint8Array {
   }
   return out;
 }
+
+test('列 codec：仅 plain/dictionary/delta，rle 与未知值硬报错', () => {
+  for (const name of ['plain', 'dictionary', 'delta']) {
+    assert.equal(codecFromMetadata(new Map([['speedteam.codec', name]])), name);
+  }
+  for (const name of ['rle', 'bz2', '']) {
+    assert.throws(
+      () => codecFromMetadata(new Map([['speedteam.codec', name]])),
+      (error: unknown) => (error as { code?: string }).code === 'CODEC_PROFILE_UNSUPPORTED',
+      name,
+    );
+  }
+  assert.throws(
+    () => codecFromMetadata(new Map()),
+    (error: unknown) => (error as { code?: string }).code === 'CODEC_PROFILE_UNSUPPORTED',
+  );
+});
 
 test('解析 SCHEMA 载荷：列 codec / rule / stats', () => {
   const parsed = parseSchemaPayload(buildPayload(statsJson), '81e94ef2f08c383e');

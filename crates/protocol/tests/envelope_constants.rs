@@ -32,9 +32,13 @@ fn codec_ids_match_contract() {
     assert_eq!(CodecId::Dictionary.as_u8(), 2);
     assert_eq!(CodecId::Delta.as_u8(), 3);
     assert_eq!(CodecId::Rle.as_u8(), 4);
-    for codec in CodecId::ALL {
+    for codec in [CodecId::Plain, CodecId::Dictionary, CodecId::Delta] {
         assert_eq!(CodecId::from_u8(codec.as_u8()), Some(codec));
+        assert_eq!(CodecId::try_from_wire(codec.as_u8()).unwrap(), codec);
     }
+    assert_eq!(CodecId::from_u8(4), None);
+    assert!(CodecId::try_from_wire(4).is_err());
+    assert!(CodecId::try_from_wire(9).is_err());
 }
 
 #[test]

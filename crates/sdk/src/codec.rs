@@ -31,13 +31,18 @@ impl Codec {
         }
     }
 
-    /// `CodecId::Rle`（保留值）返回 `None`，由调用方判不支持。
-    pub const fn from_id(id: CodecId) -> Option<Self> {
-        match id {
-            CodecId::Plain => Some(Self::Plain),
-            CodecId::Dictionary => Some(Self::Dictionary),
-            CodecId::Delta => Some(Self::Delta),
-            CodecId::Rle => None,
+    /// 严格解析数值 CodecId：仅 1/2/3；rle（4）与未知值硬报错，不静默降级。
+    pub fn from_id(id: CodecId) -> Result<Self, SdkError> {
+        Self::from_wire_id(id.as_u8())
+    }
+
+    pub fn from_wire_id(raw: u8) -> Result<Self, SdkError> {
+        match CodecId::try_from_wire(raw) {
+            Ok(CodecId::Plain) => Ok(Self::Plain),
+            Ok(CodecId::Dictionary) => Ok(Self::Dictionary),
+            Ok(CodecId::Delta) => Ok(Self::Delta),
+            Ok(CodecId::Rle) => Err(unsupported_codec(raw)),
+            Err(_) => Err(unsupported_codec(raw)),
         }
     }
 
@@ -48,6 +53,14 @@ impl Codec {
             Self::Delta => CodecId::Delta,
         }
     }
+}
+
+/// codec 数值不合法：SCS-SCHEMA-004（不静默按 plain 解释）。
+fn unsupported_codec(raw: u8) -> SdkError {
+    SdkError::new(
+        ErrorCode::SchemaInvalidColumn,
+        format!("unsupported codec id: {raw}"),
+    )
 }
 
 /// 首帧前样本统计（契约 §2.3）。
@@ -349,6 +362,22 @@ mod tests {
             .plan_record_batch(&sample())
             .unwrap_err();
         assert_eq!(error.code, ErrorCode::SchemaVersionUnsupported);
+    }
+
+    #[test]
+    fn rejects_rle_and_unknown_numeric_codec_ids() {
+        for raw in [4u8, 0, 5, 255] {
+            let error = Codec::from_wire_id(raw).unwrap_err();
+            assert_eq!(error.code, ErrorCode::SchemaInvalidColumn);
+            assert!(error.detail.contains(&raw.to_string()));
+        }
+        for raw in [1u8, 2, 3] {
+            assert!(Codec::from_wire_id(raw).is_ok(), "codec {raw} should be accepted");
+        }
+        assert_eq!(
+            Codec::from_id(CodecId::Rle).unwrap_err().code,
+            ErrorCode::SchemaInvalidColumn
+        );
     }
 
     #[test]

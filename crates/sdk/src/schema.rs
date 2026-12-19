@@ -10,7 +10,7 @@ use speedteam_protocol::{
 };
 
 use crate::codec::Codec;
-use crate::error::{ErrorCode, ErrorContext, SdkError};
+use crate::error::{ErrorContext, SdkError};
 
 pub use speedteam_protocol::SchemaHash;
 
@@ -72,12 +72,7 @@ impl SchemaHandle {
         for (ordinal, (field, codec_id)) in
             schema.fields().iter().zip(&codecs).enumerate()
         {
-            let codec = Codec::from_id(*codec_id).ok_or_else(|| {
-                SdkError::new(
-                    ErrorCode::SchemaVersionUnsupported,
-                    format!("column `{}` uses reserved codec rle", field.name()),
-                )
-            })?;
+            let codec = Codec::from_id(*codec_id)?;
             let logical = logical_type(field)
                 .map_err(|error| SdkError::from_protocol(error, context.clone()))?;
             columns.push(ColumnDescriptor {
@@ -148,6 +143,7 @@ mod tests {
         build_codec_schema, plan_profile, ProfileConfig, CODEC_PROFILE_VERSION,
     };
 
+    use crate::error::ErrorCode;
     use super::*;
 
     fn sample_schema() -> SchemaRef {
