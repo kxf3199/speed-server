@@ -74,6 +74,28 @@ importers:
         specifier: ^5.6.3
         version: 5.9.3
 
+  web/packages/stream-client:
+    dependencies:
+      '@speedteam/decode-worker':
+        specifier: workspace:*
+        version: link:../decode-worker
+      '@speedteam/protocol-ts':
+        specifier: workspace:*
+        version: link:../protocol-ts
+      apache-arrow:
+        specifier: 21.2.0
+        version: 21.2.0
+      fzstd:
+        specifier: 0.1.1
+        version: 0.1.1
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.0
+        version: 22.20.8
+      typescript:
+        specifier: ^5.6.3
+        version: 5.9.3
+
   web/packages/table:
     dependencies:
       '@speedteam/protocol-ts':
