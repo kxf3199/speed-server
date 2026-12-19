@@ -100,7 +100,8 @@ pub fn prepare(
     let schema_frame = encode_schema_frame(&schema_message, Some(&stats), hash.0)?;
 
     let planner = FramePlanner::new(env_frame_rows)?;
-    let session = planner.plan_session(&schema, Some(&sample), requested_frame_rows)?;
+    // ADR v1.5 §3.7：按物理列宽估算（字典按索引宽度 + 摊销），故传入物理 schema。
+    let session = planner.plan_session(&physical, Some(&sample), requested_frame_rows)?;
 
     Ok((
         Arc::new(Prepared {

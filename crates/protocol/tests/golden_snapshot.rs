@@ -25,7 +25,7 @@ fn golden_schema() -> SchemaRef {
         ],
         Metadata::new()
             .with(SCHEMA_VERSION_METADATA_KEY, "1")
-            .with(CODEC_PROFILE_VERSION_METADATA_KEY, "2"),
+            .with(CODEC_PROFILE_VERSION_METADATA_KEY, "3"),
     ))
 }
 
@@ -52,7 +52,7 @@ fn golden_profile(schema: &SchemaRef) -> speedteam_protocol::CodecProfile {
 fn schema_message_hash_snapshot() {
     let message = encode_schema_message(&golden_schema()).unwrap();
     // 快照值：schema message 字节的 SHA-256 前 8 字节（u64 LE），arrow-rs 60.2.0 固定。
-    assert_eq!(schema_hash(&message).to_hex(), "02df8508743002e8");
+    assert_eq!(schema_hash(&message).to_hex(), "d1f245dae4b8df9d");
 }
 
 #[test]

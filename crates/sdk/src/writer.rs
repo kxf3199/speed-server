@@ -11,8 +11,9 @@ use std::time::{Duration, Instant};
 
 use arrow::record_batch::RecordBatch;
 use speedteam_protocol::{
-    encode_data_frame, encode_end_frame, encode_heartbeat_frame, encode_schema_frame, EndBody,
-    EndReason, ProtocolError, CODEC_PROFILE_VERSION, ZSTD_LEVEL,
+    encode_data_frame_at_level, encode_end_frame, encode_heartbeat_frame, encode_schema_frame,
+    zstd_level_for_frame, EndBody, EndReason, ProtocolError, CODEC_PROFILE_VERSION, ZSTD_LEVEL,
+    ZSTD_LEVEL_BULK,
 };
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
@@ -26,7 +27,7 @@ use crate::schema::SchemaHandle;
 pub struct StreamConfig {
     pub frame: FrameConfig,
     pub profile: CodecProfile,
-    /// 固定 3（profile v2）；其它值直接拒绝。
+    /// profile v3：6（bootstrap）或 19（steady）；其它值直接拒绝。
     pub zstd_level: i32,
     /// 上层生产者队列默认深度；SDK 内部不缓存帧。
     pub queue_depth: usize,
@@ -77,10 +78,11 @@ impl<W: AsyncWrite + Unpin> StreamWriter<W> {
                 ),
             ));
         }
-        if config.zstd_level != ZSTD_LEVEL {
+        // profile v3：L6/L19 分级，写端只接受这两个档位。
+        if config.zstd_level != ZSTD_LEVEL && config.zstd_level != ZSTD_LEVEL_BULK {
             return Err(SdkError::new(
                 ErrorCode::SchemaVersionUnsupported,
-                format!("zstd_level fixed at {ZSTD_LEVEL} by codec_profile v2"),
+                format!("zstd_level must be {ZSTD_LEVEL} or {ZSTD_LEVEL_BULK} by codec_profile v3"),
             ));
         }
         if profile.version != CODEC_PROFILE_VERSION {
@@ -174,9 +176,8 @@ impl<W: AsyncWrite + Unpin> StreamWriter<W> {
                 "stream already finished",
             ));
         }
-        let row_count = u32::try_from(batch.num_rows()).map_err(|_| {
-            SdkError::new(ErrorCode::FrameRowCountInvalid, "row_count exceeds u32")
-        })?;
+        let row_count = u32::try_from(batch.num_rows())
+            .map_err(|_| SdkError::new(ErrorCode::FrameRowCountInvalid, "row_count exceeds u32"))?;
         // 末帧可不满 min_rows；上界必须遵守。
         if row_count == 0 || row_count > self.config.frame.max_rows {
             return Err(SdkError::new(
@@ -189,22 +190,20 @@ impl<W: AsyncWrite + Unpin> StreamWriter<W> {
         }
 
         let started = Instant::now();
-        let frame = encode_data_frame(
+        // profile v3 分级：前 3 帧 L6，其后 L19（写端自行决定，与 /stream 一致）。
+        let frame = encode_data_frame_at_level(
             batch,
             &self.profile,
             self.schema.schema_hash().0,
             self.frame_index,
             self.rows_sent,
+            zstd_level_for_frame(self.frame_index),
         )
         .map_err(map_protocol)?;
         let encode_ms = started.elapsed().as_secs_f64() * 1_000.0;
         let compressed_bytes = (frame.len() - crate::FRAME_HEADER_LEN) as u32;
-        let uncompressed_bytes = u32::from_le_bytes([
-            frame[36 + 8],
-            frame[36 + 9],
-            frame[36 + 10],
-            frame[36 + 11],
-        ]);
+        let uncompressed_bytes =
+            u32::from_le_bytes([frame[36 + 8], frame[36 + 9], frame[36 + 10], frame[36 + 11]]);
 
         let meta = FrameMeta {
             frame_index: self.frame_index,
@@ -308,8 +307,9 @@ mod tests {
             logical.clone(),
             vec![
                 Arc::new(Int32Array::from_iter_values(0..6)) as ArrayRef,
-                Arc::new(StringArray::from_iter_values(["cn-east", "cn-east", "us-west", "us-west", "cn-east", "us-west"]))
-                    as ArrayRef,
+                Arc::new(StringArray::from_iter_values([
+                    "cn-east", "cn-east", "us-west", "us-west", "cn-east", "us-west",
+                ])) as ArrayRef,
             ],
         )
         .unwrap();

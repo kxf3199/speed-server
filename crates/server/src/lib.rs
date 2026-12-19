@@ -26,6 +26,8 @@ pub struct AppState {
     pub shutdown: watch::Receiver<bool>,
     /// 持有发送端，避免 `changed()` 因发送端提前释放而立即返回。
     shutdown_tx: watch::Sender<bool>,
+    /// `/stream` 并发上限（ADR v1.5 §8.2），许可随响应体释放。
+    pub stream_slots: Arc<tokio::sync::Semaphore>,
 }
 
 impl AppState {
@@ -52,11 +54,13 @@ impl AppState {
         shutdown: watch::Receiver<bool>,
         shutdown_tx: watch::Sender<bool>,
     ) -> Self {
+        let stream_slots = Arc::new(tokio::sync::Semaphore::new(config.max_concurrent_streams));
         Self {
             registry: Arc::new(registry),
             config: Arc::new(config),
             shutdown,
             shutdown_tx,
+            stream_slots,
         }
     }
 

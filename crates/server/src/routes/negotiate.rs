@@ -6,7 +6,7 @@ use speedteam_protocol::{ErrorCode, SchemaHash};
 /// 流媒体类型（响应 `Content-Type` 固定带 `v=1`）。
 pub const STREAM_MEDIA_TYPE: &str = "application/vnd.speedteam.arrow-stream";
 pub const STREAM_CONTENT_TYPE: &str = "application/vnd.speedteam.arrow-stream;v=1";
-pub const CODEC_PROFILE_VALUE: &str = "v2";
+pub const CODEC_PROFILE_VALUE: &str = "v3";
 
 pub const HEADER_SCHEMA_HASH: &str = "x-speedteam-schema-hash";
 pub const HEADER_SCHEMA_VERSION: &str = "x-speedteam-schema-version";

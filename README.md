@@ -89,17 +89,17 @@ sudo cp deploy/nginx/speedteam.conf /etc/nginx/conf.d/speedteam.conf
 | 能力 | 位置 | 关键点 |
 | --- | --- | --- |
 | 帧头 / 帧边界 | `protocol::frame` | 36 B 小端；MAGIC 逐字节；`frame_type` 原始 u16（0 非法、>=6 保留可跳过）；粘包/半包/1 字节切片；8 MiB 上限 |
-| 载荷前缀 / Zstd / CRC | `protocol::payload` | `[8B schema_hash][4B uncompressed_len]`；Zstd level 3；CRC32 覆盖前缀 + 压缩正文 |
+| 载荷前缀 / Zstd / CRC | `protocol::payload` | `[8B schema_hash][4B uncompressed_len]`；profile v3 分级：`/stream` 前 3 帧 L6、其后 L19，`/frames` 固定 L6（级别可被 §8.2 环境变量覆盖，默认已回退 L6）；CRC32 覆盖前缀 + 压缩正文 |
 | SCHEMA payload | `protocol::schema` | `[4B len][schema message][4B stats_len][stats]`；hash 只取 schema message 段 SHA-256 前 8 B（u64 LE）；stats 不入 hash；metadata 确定性排序 |
 | DATA payload | `codec::profile` | `[DictionaryBatch...][RecordBatch]` 自包含；每帧新建 tracker；字典全量、id 顺序稳定 |
-| codec | `codec::{plain,dictionary,delta}` | profile v2；r1/r2/r3/r4 规则；delta 32/64 位约束用 i128 严格小于；编码期越界报错 |
+| codec | `codec::{plain,dictionary,delta}` | profile v3；r1/r2/r3/r4 规则；字典键宽按样本基数选 Int8/Int16/Int32（原生 Arrow，每帧自包含）；delta 32/64 位约束用 i128 严格小于；编码期越界报错 |
 | ERROR / END / HEARTBEAT | `protocol::frame_body` | 统一 `encode_frame_body` / `decode_frame_body`；END reason 四值；HEARTBEAT 36 B 全零 |
 | 错误码三通道 | `protocol::error` | 客户端本地 / ERROR 帧（仅三码）/ HTTP 400·404·409·503·500 |
 | TS 类型 | `web/packages/protocol-ts` | FrameType/CodecId 数值联合 + 运行时常量；Error/End 由 ts-rs 生成；`wire/` 与 `view.ts` |
-| `/stream` | `server::routes::stream` + `server::stream` | chunked；首帧 1,000；会话级固定帧行数；`frame_index` 连续、`row_offset` 首尾相接；容量 2 通道背压 |
+| `/stream` | `server::routes::stream` + `server::stream` | chunked；首帧 1,000；会话级固定帧行数；`frame_index` 连续、`row_offset` 首尾相接；容量 2 通道背压；编码在阻塞池（`SPEEDTEAM_BLOCKING_THREADS`，默认 4）；并发上限 `SPEEDTEAM_MAX_CONCURRENT_STREAMS`（默认 4，排队超 5 s 回 503） |
 | `/frames` | `server::routes::frames` | SCHEMA 可选 + 单 DATA + END；hash 命中省 SCHEMA；越界/空集只发 END |
 | 响应头 | `server::routes::error` | `X-Speedteam-{Schema-Hash,Schema-Version,Codec-Profile,Rows-Total,Row-Offset}`、`X-Accel-Buffering: no`、`Cache-Control: no-store` |
-| 会话规划 | `dataset::planner` | 请求值 > `SPEEDTEAM_FRAME_ROWS` > 按列宽估算；估算优先吸附 500/1000/2000/4000，夹在 [500, 4000] |
+| 会话规划 | `dataset::planner` | 请求值 > `SPEEDTEAM_FRAME_ROWS` > 按**物理**列宽估算：默认 4,000 起算，估算 > 1 MB 才按 4,000→2,000→1,000→500 下调，夹在 [500, 4,000]；首帧固定 1,000；`/frames` 默认 2,000 |
 | 心跳 / 停机 | `server::stream::heartbeat` + `main` | 10 s 无 DATA 发 HEARTBEAT（best-effort）；SIGTERM 置 watch 信号，活跃流 END(`server_shutdown`) |
 | 流内错误 | `server::stream` | 读失败 → `DATASET_READ_ERROR`；编码断言失败 → `INTERNAL_ERROR`；ERROR 后关闭，不发 END |
 | decode-worker | `web/packages/decode-worker` | 主线程只解 36 B 头 + 12 B 前缀；Worker 内 CRC32 → fzstd → Arrow IPC；字典立即物化为 `utf8`；delta 前缀和还原为 `Float64Array`；`schema-ready` 携带 codec/rule/stats |
@@ -157,12 +157,14 @@ SCHEMA + stats 解析（`stats_len=0` 与 codec/rule 映射）、真实 5,000 �
 3. **写超时**：`SPEEDTEAM_STREAM_WRITE_TIMEOUT` 已解析，但 chunked body 的 socket 写阻塞未做
    300 s 主动超时（依赖客户端断开与 hyper 背压）；慢消费者指标留待 M4。
 4. **MAX_PAYLOAD_BYTES**：协议固定 8 MiB，`SPEEDTEAM_MAX_PAYLOAD_BYTES` 尚未做成运行时配置。
-5. **前端范围**：`/api/v1` JSON 最终兜底未接线（M5）；页面固定数据集 `sales`，无数据集切换 UI；
+5. **Zstd 分级回退**：v3 分级（前 3 帧 L6、其后 L19）实测 53.32%，未达 50% 门槛，
+   默认稳态级别已回退 L6（`SPEEDTEAM_ZSTD_STEADY_LEVEL=19` 可恢复），见 `sdk/BENCH-PROFILE-V3.md`。
+6. **前端范围**：`/api/v1` JSON 最终兜底未接线（M5）；页面固定数据集 `sales`，无数据集切换 UI；
    数字字典列展开为 `Float64Array`，`LargeUtf8`/`Binary`/`Decimal`/`Float16` 只保留 `raw` 缓冲渲染；
    未做 WASM 解码对照（M4）。
-6. **codec 范围**：M2 最低要求仅 plain，本实现按 profile v2 输出 dictionary/delta；
-   前端三条 codec 解码路径均已覆盖，`rle` 仍为保留值。
-7. **bench**：仅覆盖帧头/前缀/CRC/整帧拼装；payload 与 codec 吞吐属 M4。
+7. **codec 范围**：M2 最低要求仅 plain，本实现按 profile v3 输出 dictionary/delta；
+   前端三条 codec 解码路径均已覆盖（字典键宽 Int8/Int16/Int32 均可物化），`rle` 仍为保留值。
+8. **bench**：仅覆盖帧头/前缀/CRC/整帧拼装；payload 与 codec 吞吐属 M4。
 
 ## 数据与部署
 

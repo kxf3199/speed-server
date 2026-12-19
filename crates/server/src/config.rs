@@ -14,6 +14,12 @@ pub const ENV_FIRST_FRAME_ROWS: &str = "SPEEDTEAM_FIRST_FRAME_ROWS";
 pub const ENV_HEARTBEAT_INTERVAL: &str = "SPEEDTEAM_HEARTBEAT_INTERVAL";
 pub const ENV_STREAM_WRITE_TIMEOUT: &str = "SPEEDTEAM_STREAM_WRITE_TIMEOUT";
 pub const ENV_SAMPLE_ROWS: &str = "SPEEDTEAM_SAMPLE_ROWS";
+const ENV_BLOCKING_THREADS: &str = "SPEEDTEAM_BLOCKING_THREADS";
+const ENV_MAX_CONCURRENT_STREAMS: &str = "SPEEDTEAM_MAX_CONCURRENT_STREAMS";
+const ENV_ZSTD_BOOTSTRAP_LEVEL: &str = "SPEEDTEAM_ZSTD_BOOTSTRAP_LEVEL";
+const ENV_ZSTD_STEADY_LEVEL: &str = "SPEEDTEAM_ZSTD_STEADY_LEVEL";
+const DEFAULT_BLOCKING_THREADS: usize = 4;
+const DEFAULT_MAX_CONCURRENT_STREAMS: usize = 4;
 
 const DEFAULT_BIND: &str = "0.0.0.0:8088";
 const DEFAULT_DATA_ROOT: &str = "/srv/speedteam/fixtures";
@@ -35,6 +41,14 @@ pub struct ServerConfig {
     pub stream_write_timeout: Duration,
     /// codec 判定样本行数。
     pub sample_rows: usize,
+    /// 阻塞线程池大小（L19 编码在此执行）。
+    pub blocking_threads: usize,
+    /// `/stream` 并发流上限，超出排队；排队超时 503。
+    pub max_concurrent_streams: usize,
+    /// `/stream` 前 3 帧 Zstd 级别。
+    pub zstd_bootstrap_level: i32,
+    /// `/stream` 第 4 帧起 Zstd 级别；回退 L6 时与 bootstrap 相同。
+    pub zstd_steady_level: i32,
 }
 
 impl ServerConfig {
@@ -126,6 +140,34 @@ impl ServerConfig {
             }
         };
 
+        // ADR v1.5 §8.2：阻塞池大小、并发流上限、Zstd 分级（回退 L6 时两级都设 6）。
+        let blocking_threads = parse_range(
+            lookup(ENV_BLOCKING_THREADS),
+            ENV_BLOCKING_THREADS,
+            DEFAULT_BLOCKING_THREADS,
+            1..=64,
+        )?;
+        let max_concurrent_streams = parse_range(
+            lookup(ENV_MAX_CONCURRENT_STREAMS),
+            ENV_MAX_CONCURRENT_STREAMS,
+            DEFAULT_MAX_CONCURRENT_STREAMS,
+            1..=64,
+        )?;
+        let zstd_bootstrap_level = parse_range(
+            lookup(ENV_ZSTD_BOOTSTRAP_LEVEL),
+            ENV_ZSTD_BOOTSTRAP_LEVEL,
+            speedteam_protocol::ZSTD_LEVEL as usize,
+            1..=22,
+        )? as i32;
+        // 回退决定：v3 分级实测 53.32%（P95 同值）未达 50%，默认稳态级别回到 L6。
+        // 需要恢复分级时设 SPEEDTEAM_ZSTD_STEADY_LEVEL=19。
+        let zstd_steady_level = parse_range(
+            lookup(ENV_ZSTD_STEADY_LEVEL),
+            ENV_ZSTD_STEADY_LEVEL,
+            speedteam_protocol::ZSTD_LEVEL as usize,
+            1..=22,
+        )? as i32;
+
         Ok(Self {
             bind,
             data_root,
@@ -135,6 +177,10 @@ impl ServerConfig {
             heartbeat_interval,
             stream_write_timeout,
             sample_rows,
+            blocking_threads,
+            max_concurrent_streams,
+            zstd_bootstrap_level,
+            zstd_steady_level,
         })
     }
 
@@ -148,6 +194,10 @@ impl ServerConfig {
             heartbeat_interval: Duration::from_secs(10),
             stream_write_timeout: Duration::from_secs(300),
             sample_rows: DEFAULT_SAMPLE_ROWS,
+            blocking_threads: DEFAULT_BLOCKING_THREADS,
+            max_concurrent_streams: DEFAULT_MAX_CONCURRENT_STREAMS,
+            zstd_bootstrap_level: speedteam_protocol::ZSTD_LEVEL,
+            zstd_steady_level: speedteam_protocol::ZSTD_LEVEL,
         }
     }
 }
@@ -175,6 +225,33 @@ fn parse_bool(raw: &str) -> Option<bool> {
 }
 
 /// 接受纯秒数或 `10s` / `300s` 形式。
+/// 解析并校验整数区间。
+fn parse_range(
+    raw: Option<String>,
+    key: &'static str,
+    default: usize,
+    range: std::ops::RangeInclusive<usize>,
+) -> Result<usize, ConfigError> {
+    let Some(raw) = raw else {
+        return Ok(default);
+    };
+    let value = raw
+        .parse::<usize>()
+        .map_err(|_| ConfigError::InvalidValue {
+            key,
+            value: raw.clone(),
+            expected: "整数区间内",
+        })?;
+    if !range.contains(&value) {
+        return Err(ConfigError::InvalidValue {
+            key,
+            value: raw,
+            expected: "整数区间内",
+        });
+    }
+    Ok(value)
+}
+
 fn parse_secs(
     raw: Option<String>,
     key: &'static str,

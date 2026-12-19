@@ -42,7 +42,7 @@ test('列 codec：仅 plain/dictionary/delta，rle 与未知值硬报错', () =>
 test('解析 SCHEMA 载荷：列 codec / rule / stats', () => {
   const parsed = parseSchemaPayload(buildPayload(statsJson), '81e94ef2f08c383e');
   assert.equal(parsed.schemaVersion, 1);
-  assert.equal(parsed.codecProfileVersion, 2);
+  assert.equal(parsed.codecProfileVersion, 3);
   assert.deepEqual(
     parsed.columns.map((column) => column.name),
     ['id', 'name', 'region'],

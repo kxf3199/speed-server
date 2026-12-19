@@ -9,7 +9,7 @@ use speedteam_protocol::{
 #[test]
 fn protocol_version_is_1() {
     assert_eq!(PROTOCOL_VERSION, 1);
-    assert_eq!(CODEC_PROFILE_VERSION, 2);
+    assert_eq!(CODEC_PROFILE_VERSION, 3);
 }
 
 #[test]

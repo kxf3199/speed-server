@@ -18,7 +18,9 @@ pub use profile::{
 };
 
 /// codec profile 版本；规则或承载任一变更都必须 +1。
-pub const CODEC_PROFILE_VERSION: u16 = 2;
+///
+/// v3：字典键宽按基数选 Int8/Int16/Int32（规则表与帧层 Zstd 分级见 `payload`）。
+pub const CODEC_PROFILE_VERSION: u16 = 3;
 
 /// codec 标识；线上元数据字符串与数值联合同时存在。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

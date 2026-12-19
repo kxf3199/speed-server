@@ -225,8 +225,9 @@ pub fn build_codec_schema(
 
         let output = match decision.codec {
             CodecId::Dictionary => {
+                // profile v3：键宽按样本基数选，必须与 `build_frame_batch` 完全一致。
                 let data_type = DataType::Dictionary(
-                    Box::new(DataType::Int32),
+                    Box::new(crate::codec::dictionary::key_type_for(&decision.stats)),
                     Box::new(field.data_type().clone()),
                 );
                 let output = Field::new_dict(
@@ -358,7 +359,7 @@ mod tests {
     fn schema_with_codecs() -> SchemaRef {
         let metadata = Metadata::new()
             .with(SCHEMA_VERSION_METADATA_KEY, "1")
-            .with(CODEC_PROFILE_VERSION_METADATA_KEY, "2");
+            .with(CODEC_PROFILE_VERSION_METADATA_KEY, "3");
         Arc::new(Schema::new_with_metadata(
             vec![
                 Field::new("category", DataType::Utf8, true)
@@ -467,7 +468,7 @@ mod tests {
             Some("dictionary")
         );
         assert_eq!(schema_version(&decoded).unwrap(), 1);
-        assert_eq!(codec_profile_version(&decoded).unwrap(), 2);
+        assert_eq!(codec_profile_version(&decoded).unwrap(), 3);
         assert_eq!(column_codecs(&decoded).unwrap().len(), 3);
     }
 
@@ -546,10 +547,10 @@ mod tests {
         let built = build_codec_schema(&schema, 3, &profile).unwrap();
 
         assert_eq!(schema_version(&built).unwrap(), 3);
-        assert_eq!(codec_profile_version(&built).unwrap(), 2);
+        assert_eq!(codec_profile_version(&built).unwrap(), 3);
         assert_eq!(
             built.field(0).data_type(),
-            &DataType::Dictionary(Box::new(DataType::Int32), Box::new(DataType::Utf8))
+            &DataType::Dictionary(Box::new(DataType::Int8), Box::new(DataType::Utf8))
         );
         assert_eq!(built.field(0).dict_id(), Some(0));
         assert_eq!(

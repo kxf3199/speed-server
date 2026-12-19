@@ -281,7 +281,9 @@ pub fn build_frame_batch(
     {
         let encoded = match decision.codec {
             CodecId::Plain => array.clone(),
-            CodecId::Dictionary => dictionary::encode(array)?.array,
+            CodecId::Dictionary => {
+                dictionary::encode(array, &dictionary::key_type_for(&decision.stats))?.array
+            }
             CodecId::Delta => delta::encode(array)?.array,
             CodecId::Rle => {
                 return Err(ProtocolError::UnsupportedCodec {
@@ -295,13 +297,9 @@ pub fn build_frame_batch(
         metadata.insert(CODEC_METADATA_KEY, decision.codec.as_metadata());
 
         let output_field = if decision.codec == CodecId::Dictionary {
-            let data_type = DataType::Dictionary(
-                Box::new(DataType::Int32),
-                Box::new(field.data_type().clone()),
-            );
             let field = Field::new_dict(
                 field.name(),
-                data_type,
+                encoded.data_type().clone(),
                 field.is_nullable(),
                 dictionary_id,
                 false,
@@ -406,7 +404,7 @@ mod tests {
     use super::*;
     use crate::codec::CODEC_PROFILE_VERSION;
     use arrow::array::{DictionaryArray, Float64Array, Int64Array, StringArray};
-    use arrow::datatypes::Int32Type;
+    use arrow::datatypes::Int8Type;
 
     fn sample_batch() -> RecordBatch {
         let schema = Arc::new(Schema::new(vec![
@@ -478,9 +476,10 @@ mod tests {
         let profile = plan_profile(&batch, &ProfileConfig::default());
         let physical = build_frame_batch(&batch, &profile).unwrap();
         let schema = physical.schema();
+        // profile v3：样本基数 2 → Int8 键。
         assert_eq!(
             schema.field(0).data_type(),
-            &DataType::Dictionary(Box::new(DataType::Int32), Box::new(DataType::Utf8))
+            &DataType::Dictionary(Box::new(DataType::Int8), Box::new(DataType::Utf8))
         );
         assert_eq!(schema.field(0).dict_id(), Some(0));
         assert_eq!(
@@ -538,7 +537,7 @@ mod tests {
         let dict = decoded
             .column(0)
             .as_any()
-            .downcast_ref::<DictionaryArray<Int32Type>>()
+            .downcast_ref::<DictionaryArray<arrow::datatypes::Int8Type>>()
             .unwrap();
         let values = dict
             .values()

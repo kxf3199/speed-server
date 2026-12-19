@@ -1,5 +1,5 @@
 {
-  "codecProfileVersion": 2,
+  "codecProfileVersion": 3,
   "columns": [
     {
       "codec": "delta",
@@ -50,6 +50,6 @@
       "region": "us-west"
     }
   ],
-  "schemaHashHex": "545c1da8cca21e1e",
+  "schemaHashHex": "9cc39a753422dc6c",
   "schemaVersion": 1
 }

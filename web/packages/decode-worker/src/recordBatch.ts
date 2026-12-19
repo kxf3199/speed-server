@@ -69,6 +69,18 @@ function utf8View(data: ArrowDataLike, rows: number): { offsets: Int32Array; byt
   return { offsets: outOffsets, bytes: bytes.slice(base, offsets[rows]) };
 }
 
+function isDictionaryIndices(
+  value: unknown,
+): value is Int8Array | Int16Array | Int32Array | Uint8Array | Uint16Array {
+  return (
+    value instanceof Int8Array ||
+    value instanceof Int16Array ||
+    value instanceof Int32Array ||
+    value instanceof Uint8Array ||
+    value instanceof Uint16Array
+  );
+}
+
 function materializeDictionary(
   data: ArrowDataLike,
   rows: number,
@@ -76,7 +88,8 @@ function materializeDictionary(
 ): { utf8?: { offsets: Int32Array; bytes: Uint8Array }; values: ColumnView['values'] } {
   const indices = data.values;
   const dictionary = data.dictionary;
-  if (!(indices instanceof Int32Array) || dictionary === undefined) {
+  // profile v3：字典键宽按基数选 Int8/Int16/Int32（原生 Arrow），三档都要能物化。
+  if (!isDictionaryIndices(indices) || dictionary === undefined) {
     throw new DecodeError('PROTOCOL_ERROR', 'dictionary column is missing indices', false);
   }
   const dictionaryData = dictionary.data[0] as unknown as ArrowDataLike;

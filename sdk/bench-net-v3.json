@@ -1,0 +1,83 @@
+{
+  "dataset": "sales-5m",
+  "frameRows": 4000,
+  "rounds": 5,
+  "browserVersion": "157.0.8103.38",
+  "environment": {
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+    "hardwareConcurrency": 5,
+    "crossOriginIsolated": false,
+    "webglRenderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "rafMedianMs": 16.700000000000045,
+    "refreshHzEstimate": 59.88023952095792
+  },
+  "network": {
+    "method": "cdp-Network.emulateNetworkConditions",
+    "profile": "A 档 100 Mbps / 30 ms RTT",
+    "downloadBytesPerSecond": 13107200,
+    "latencyMs": 30,
+    "note": "tc netem 不可用（无 NET_ADMIN / 无 tc 二进制），与内核 netem 存在差异"
+  },
+  "firstScreenMs": {
+    "values": [
+      355,
+      372,
+      384,
+      371,
+      350
+    ],
+    "p50": 371,
+    "p95": 384,
+    "max": 384
+  },
+  "fps": {
+    "values": [
+      59.83545250560956,
+      59.83843622220007,
+      59.83843622220007,
+      59.83545250560959,
+      59.83843622220007
+    ],
+    "p50": 59.83843622220007,
+    "min": 59.83545250560956
+  },
+  "longTask": {
+    "counts": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "totalMs": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "raf": {
+    "p50": [
+      16.699999999999818,
+      16.699999999999818,
+      16.699999999999818,
+      16.699999999999818,
+      16.699999999999818
+    ],
+    "p95": [
+      16.800000000000182,
+      16.800000000000182,
+      16.800000000000182,
+      16.800000000000182,
+      16.800000000000182
+    ],
+    "max": [
+      16.800000000000182,
+      16.800000000000182,
+      16.800000000000182,
+      16.800000000000182,
+      16.800000000000182
+    ]
+  }
+}

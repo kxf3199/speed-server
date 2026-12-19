@@ -210,7 +210,7 @@ export function parseSchemaPayload(body: Uint8Array, hashHex: string): ParsedSch
 
   const profileRaw = metadataValue(schema.metadata, 'speedteam.codec_profile_version');
   const codecProfileVersion = Number(profileRaw);
-  if (!Number.isInteger(codecProfileVersion) || codecProfileVersion !== 2) {
+  if (!Number.isInteger(codecProfileVersion) || codecProfileVersion !== 3) {
     throw new DecodeError(
       'CODEC_PROFILE_UNSUPPORTED',
       `unsupported codec_profile_version: ${profileRaw ?? '<missing>'}`,

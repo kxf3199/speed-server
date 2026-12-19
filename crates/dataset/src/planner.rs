@@ -11,18 +11,20 @@ use arrow::record_batch::RecordBatch;
 
 /// `/stream` 首帧固定行数。
 pub const FIRST_FRAME_ROWS: usize = 1_000;
-/// `/frames` 单帧默认行数。
+/// `/frames` 单帧默认行数（ADR v1.5 §3.7）。
 pub const DEFAULT_FRAME_ROWS: usize = 2_000;
+/// `/stream` 会话默认帧行数（profile v3，估算起算值兼上限）。
+pub const DEFAULT_SESSION_FRAME_ROWS: usize = 4_000;
 /// 帧行数硬下界。
 pub const MIN_FRAME_ROWS: usize = 500;
 /// 帧行数硬上界。
 pub const MAX_FRAME_ROWS: usize = 4_000;
 /// UI 预设档位，仅用于估算吸附。
 pub const FRAME_ROWS_PRESETS: [usize; 4] = [500, 1_000, 2_000, 4_000];
-/// 目标单帧未压缩体积下界：256 KB。
+/// 目标单帧未压缩体积下界：256 KB（低于它不下调、也不上调）。
 pub const TARGET_MIN_BYTES: usize = 256 * 1024;
-/// 目标单帧未压缩体积上界：512 KB。
-pub const TARGET_MAX_BYTES: usize = 512 * 1024;
+/// 目标单帧未压缩体积上界：1 MB（profile v3 放宽）。
+pub const TARGET_MAX_BYTES: usize = 1024 * 1024;
 /// 估算时 Utf8/Binary 无样本的平均长度兜底。
 const FALLBACK_VAR_BYTES: f64 = 16.0;
 
@@ -208,8 +210,51 @@ fn column_width(data_type: &DataType, sample: Option<&arrow::array::ArrayRef>) -
                 .unwrap_or(FALLBACK_VAR_BYTES)
                 + 4.0
         }
-        DataType::Dictionary(_, value) => column_width(value, None) + 4.0,
+        DataType::Dictionary(key, _) => {
+            // profile v3：索引宽度 + 字典摊销（按样本 NDV 比例摊到每行）。
+            let key_width = match **key {
+                DataType::Int8 => 1.0,
+                DataType::Int16 => 2.0,
+                _ => 4.0,
+            };
+            match sample {
+                Some(array) => {
+                    let average = average_value_bytes(array).unwrap_or(FALLBACK_VAR_BYTES);
+                    key_width + distinct_ratio(array) * (average + 4.0)
+                }
+                None => key_width + FALLBACK_VAR_BYTES + 4.0,
+            }
+        }
         _ => 8.0,
+    }
+}
+
+/// 样本内不同取值占比（用于字典摊销）；非变长类型返回 0。
+fn distinct_ratio(array: &arrow::array::ArrayRef) -> f64 {
+    use std::collections::HashSet;
+    let mut distinct: HashSet<&str> = HashSet::new();
+    let mut rows = 0usize;
+    if let Some(values) = array.as_any().downcast_ref::<StringArray>() {
+        for index in 0..values.len() {
+            if values.is_valid(index) {
+                rows += 1;
+                distinct.insert(values.value(index));
+            }
+        }
+    } else if let Some(values) = array.as_any().downcast_ref::<LargeStringArray>() {
+        for index in 0..values.len() {
+            if values.is_valid(index) {
+                rows += 1;
+                distinct.insert(values.value(index));
+            }
+        }
+    } else {
+        return 0.0;
+    }
+    if rows == 0 {
+        0.0
+    } else {
+        distinct.len() as f64 / rows as f64
     }
 }
 
@@ -248,29 +293,20 @@ fn average_value_bytes(array: &arrow::array::ArrayRef) -> Option<f64> {
     (count > 0).then(|| total as f64 / count as f64)
 }
 
-/// 估算帧行数：优先选择使估算体积落入 256–512 KB 的 UI 预设档位。
+/// 估算帧行数（ADR v1.5 §3.7）：从默认 4,000 起算，若估算单帧 > 1 MB 则按
+/// 4,000 → 2,000 → 1,000 → 500 逐档下调；低于 256 KB 不下调也不上调。
 fn estimate_frame_rows(schema: &SchemaRef, sample: Option<&RecordBatch>) -> usize {
     let row_bytes = estimated_row_bytes(schema, sample);
-    let ideal = ((TARGET_MIN_BYTES + TARGET_MAX_BYTES) as f64 / 2.0 / row_bytes).round();
-    let mut selected = (ideal as usize).clamp(MIN_FRAME_ROWS, MAX_FRAME_ROWS);
-
-    let target_mid = (TARGET_MIN_BYTES + TARGET_MAX_BYTES) as f64 / 2.0;
-    let best_preset = FRAME_ROWS_PRESETS
-        .iter()
-        .copied()
-        .filter(|rows| {
-            let bytes = row_bytes * *rows as f64;
-            (TARGET_MIN_BYTES as f64..=TARGET_MAX_BYTES as f64).contains(&bytes)
-        })
-        .min_by(|left, right| {
-            let left_gap = (row_bytes * *left as f64 - target_mid).abs();
-            let right_gap = (row_bytes * *right as f64 - target_mid).abs();
-            left_gap.total_cmp(&right_gap)
-        });
-    if let Some(preset) = best_preset {
-        selected = preset;
+    let mut rows = DEFAULT_SESSION_FRAME_ROWS;
+    while rows > MIN_FRAME_ROWS && row_bytes * rows as f64 > TARGET_MAX_BYTES as f64 {
+        rows = FRAME_ROWS_PRESETS
+            .iter()
+            .copied()
+            .filter(|preset| *preset < rows)
+            .max()
+            .unwrap_or(MIN_FRAME_ROWS);
     }
-    selected
+    rows.clamp(MIN_FRAME_ROWS, MAX_FRAME_ROWS)
 }
 
 #[cfg(test)]
@@ -331,13 +367,23 @@ mod tests {
     }
 
     #[test]
-    fn estimate_snaps_to_preset_inside_target_band() {
-        // 单行约 8 + 4 + 200 = 212 B，2000 行约 424 KB，落在 256–512 KB。
+    fn estimate_starts_at_default_and_only_steps_down_over_one_mb() {
+        // 单行约 8 + 4 + 200 = 212 B；4,000 行约 848 KB ≤ 1 MB → 保持默认 4,000。
         let plan = FramePlanner::default()
             .plan_session(&schema(), Some(&sample(200, 50)), None)
             .unwrap();
-        assert_eq!(plan.frame_rows, 2_000);
-        assert!((TARGET_MIN_BYTES..=TARGET_MAX_BYTES).contains(&plan.est_bytes));
+        assert_eq!(plan.frame_rows, DEFAULT_SESSION_FRAME_ROWS);
+        assert!(plan.est_bytes <= TARGET_MAX_BYTES);
+    }
+
+    #[test]
+    fn estimate_steps_down_to_keep_frame_under_one_mb() {
+        // 单行约 8 + 4 + 600 = 612 B：4,000 行 ≈ 2.4 MB 超界 → 2,000 行 ≈ 1.2 MB 仍超 → 1,000 行 ≈ 612 KB。
+        let plan = FramePlanner::default()
+            .plan_session(&schema(), Some(&sample(600, 50)), None)
+            .unwrap();
+        assert_eq!(plan.frame_rows, 1_000);
+        assert!(plan.est_bytes <= TARGET_MAX_BYTES);
     }
 
     #[test]
@@ -372,7 +418,7 @@ mod tests {
             .plan_session(&schema(), Some(&sample(200, 50)), None)
             .unwrap();
         let spans: Vec<FrameSpan> = plan.plan_from(0, 5_000).collect();
-        assert_eq!(spans.len(), 3);
+        assert_eq!(spans.len(), 2);
         assert_eq!(
             spans,
             vec![
@@ -384,12 +430,7 @@ mod tests {
                 FrameSpan {
                     frame_index: 1,
                     row_offset: 1_000,
-                    row_count: 2_000
-                },
-                FrameSpan {
-                    frame_index: 2,
-                    row_offset: 3_000,
-                    row_count: 2_000
+                    row_count: 4_000
                 },
             ]
         );

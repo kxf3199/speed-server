@@ -1,4 +1,4 @@
-//! codec 枚举、profile v2 规划与分帧预算（契约 §2.3/§2.4）。
+//! codec 枚举、profile v3 规划与分帧预算（契约 §2.3/§2.4）。
 //!
 //! 规则表以 ADR §3.5 为准：r1 强制 plain、r2 低基数文本 dictionary、
 //! r3 单调数值/时间 delta、r4 兜底 plain；RLE 不参与，`run_ratio` 仅展示。
@@ -68,7 +68,7 @@ pub struct SampleStats {
     pub ndv_ratio: Vec<f64>,
     /// 相邻非空对同向占比（取较大者）。
     pub monotonic_ratio: Vec<f64>,
-    /// 仅诊断展示，不参与 v2 决策。
+    /// 仅诊断展示，不参与 v3 决策。
     pub run_ratio: Vec<f64>,
 }
 

@@ -1,6 +1,6 @@
 //! Speedteam 首期 SDK（协议与写入端）。
 //!
-//! 范围：schema 解析与 hash、36 B 帧头与 12 B 载荷前缀、codec profile v2 规划、
+//! 范围：schema 解析与 hash、36 B 帧头与 12 B 载荷前缀、codec profile v3 规划、
 //! 流写入端（SCHEMA / DATA / HEARTBEAT / END）、`/frames` 分页降级、统一错误码。
 //! 不含 UI、数据源连接器与写入回写链路。
 //!

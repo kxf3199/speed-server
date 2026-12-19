@@ -9,8 +9,21 @@ use crate::frame::{crc32, ProtocolError, MAX_PAYLOAD_COMPRESSED, MAX_PAYLOAD_UNC
 
 /// 载荷前置区长度。
 pub const PAYLOAD_PREFIX_LEN: usize = 12;
-/// 帧层 Zstd 固定级别。
-pub const ZSTD_LEVEL: i32 = 3;
+/// 帧层 Zstd 级别：`/frames` 固定用此级别，`/stream` 前 `ZSTD_BULK_AFTER_FRAMES` 帧也用它。
+pub const ZSTD_LEVEL: i32 = 6;
+/// `/stream` 首屏之后（第 4 帧起）使用的 bulk 级别。
+pub const ZSTD_LEVEL_BULK: i32 = 19;
+/// `/stream` 前 N 帧走低级别，保证首屏；第 N 帧（0 起）起切 bulk。
+pub const ZSTD_BULK_AFTER_FRAMES: u64 = 3;
+
+/// 按会话内帧序号选级别（profile v3 分级）。
+pub const fn zstd_level_for_frame(frame_index: u64) -> i32 {
+    if frame_index < ZSTD_BULK_AFTER_FRAMES {
+        ZSTD_LEVEL
+    } else {
+        ZSTD_LEVEL_BULK
+    }
+}
 
 /// `[8B schema_hash][4B uncompressed_len]`，小端。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +97,15 @@ impl EncodedPayload {
 
 /// 压缩正文并拼上前缀；同时计算覆盖前缀与压缩体的 crc32。
 pub fn encode_payload(prefix: PayloadPrefix, body: &[u8]) -> Result<EncodedPayload, ProtocolError> {
+    encode_payload_at_level(prefix, body, ZSTD_LEVEL)
+}
+
+/// 指定 Zstd 级别的载荷编码（profile v3 分级用）。
+pub fn encode_payload_at_level(
+    prefix: PayloadPrefix,
+    body: &[u8],
+    level: i32,
+) -> Result<EncodedPayload, ProtocolError> {
     if body.len() as u64 > MAX_PAYLOAD_UNCOMPRESSED as u64 {
         return Err(ProtocolError::UncompressedTooLarge(
             u32::try_from(body.len()).unwrap_or(u32::MAX),
@@ -97,7 +119,7 @@ pub fn encode_payload(prefix: PayloadPrefix, body: &[u8]) -> Result<EncodedPaylo
         )));
     }
 
-    let compressed = zstd::bulk::compress(body, ZSTD_LEVEL)
+    let compressed = zstd::bulk::compress(body, level)
         .map_err(|error| ProtocolError::Zstd(error.to_string()))?;
 
     let mut payload = Vec::with_capacity(PAYLOAD_PREFIX_LEN + compressed.len());
@@ -256,5 +278,19 @@ mod tests {
             verify_crc(&encoded.payload, wrong),
             Err(ProtocolError::CrcMismatch { .. })
         ));
+    }
+}
+
+#[cfg(test)]
+mod tier_tests {
+    use super::*;
+
+    #[test]
+    fn zstd_tiers_after_three_frames() {
+        assert_eq!(zstd_level_for_frame(0), ZSTD_LEVEL);
+        assert_eq!(zstd_level_for_frame(2), ZSTD_LEVEL);
+        assert_eq!(zstd_level_for_frame(3), ZSTD_LEVEL_BULK);
+        assert_eq!(zstd_level_for_frame(99), ZSTD_LEVEL_BULK);
+        assert_eq!((ZSTD_LEVEL, ZSTD_LEVEL_BULK), (6, 19));
     }
 }

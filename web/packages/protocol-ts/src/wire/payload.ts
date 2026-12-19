@@ -6,8 +6,9 @@
  */
 
 export const PAYLOAD_PREFIX_LEN = 12;
-/** 帧层固定 Zstd 级别；客户端只解压，不关心级别。 */
-export const ZSTD_LEVEL = 3;
+// 服务端 profile v3 分级：/stream 前 3 帧与会话首屏用 L6，第 4 帧起 L19；/frames 固定 L6。
+// 客户端只解压，不关心具体级别；此常量仅作对端说明与自测写端默认值。
+export const ZSTD_LEVEL = 6;
 
 export interface PayloadWirePrefix {
   /** 当前会话 SCHEMA 的 hash；未知时为 0n。 */

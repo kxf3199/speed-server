@@ -18,6 +18,9 @@ use crate::session;
 use crate::stream::{stream_body, StreamBodyArgs};
 use crate::AppState;
 
+/// 并发流排队上限：超过 `max_concurrent_streams` 时最多等这么久，再回 503。
+const STREAM_QUEUE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 #[derive(Debug, Default, Deserialize)]
 pub struct StreamQuery {
     pub from: Option<String>,
@@ -105,6 +108,29 @@ pub async fn stream(
     );
     let rows_total = source.row_count();
     let response_headers = session_headers(&prepared.0, rows_total, None);
+    let permit = match tokio::time::timeout(
+        STREAM_QUEUE_TIMEOUT,
+        Arc::clone(&app.stream_slots).acquire_owned(),
+    )
+    .await
+    {
+        Ok(Ok(permit)) => permit,
+        Ok(Err(_)) => {
+            return error_response(
+                ErrorCode::DatasetUnavailable,
+                &dataset,
+                "stream slot closed",
+            );
+        }
+        Err(_) => {
+            return error_response(
+                ErrorCode::DatasetUnavailable,
+                &dataset,
+                "stream concurrency limit reached, queue timeout",
+            );
+        }
+    };
+
     let body = stream_body(StreamBodyArgs {
         source,
         prepared: prepared.0,
@@ -114,6 +140,11 @@ pub async fn stream(
         heartbeat_interval: app.config.heartbeat_interval,
         shutdown: app.shutdown.clone(),
         shutdown_keepalive: app.shutdown_sender(),
+        zstd_levels: (
+            app.config.zstd_bootstrap_level,
+            app.config.zstd_steady_level,
+        ),
+        stream_permit: Some(permit),
     });
 
     let mut response = body.into_response();

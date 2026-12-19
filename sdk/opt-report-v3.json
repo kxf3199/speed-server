@@ -1,0 +1,1469 @@
+{
+  "ablation": [
+    {
+      "alternatives": [
+        {
+          "codec": "plain",
+          "deltaVsCurrent": 5074,
+          "frameBytes": 191505
+        }
+      ],
+      "current": "delta",
+      "index": 0,
+      "name": "id"
+    },
+    {
+      "alternatives": [
+        {
+          "codec": "plain",
+          "deltaVsCurrent": 9884,
+          "frameBytes": 196315
+        }
+      ],
+      "current": "delta",
+      "index": 1,
+      "name": "event_ts"
+    },
+    {
+      "alternatives": [
+        {
+          "codec": "plain",
+          "deltaVsCurrent": 10139,
+          "frameBytes": 196570
+        }
+      ],
+      "current": "delta",
+      "index": 2,
+      "name": "updated_at"
+    },
+    {
+      "alternatives": [
+        {
+          "codec": "plain",
+          "deltaVsCurrent": 8716,
+          "frameBytes": 195147
+        }
+      ],
+      "current": "dictionary",
+      "index": 3,
+      "name": "region"
+    },
+    {
+      "alternatives": [
+        {
+          "codec": "plain",
+          "deltaVsCurrent": 9447,
+          "frameBytes": 195878
+        }
+      ],
+      "current": "dictionary",
+      "index": 4,
+      "name": "channel"
+    },
+    {
+      "alternatives": [
+        {
+          "codec": "plain",
+          "deltaVsCurrent": 10932,
+          "frameBytes": 197363
+        }
+      ],
+      "current": "dictionary",
+      "index": 5,
+      "name": "status"
+    },
+    {
+      "alternatives": [
+        {
+          "codec": "plain",
+          "deltaVsCurrent": 10657,
+          "frameBytes": 197088
+        }
+      ],
+      "current": "dictionary",
+      "index": 6,
+      "name": "category"
+    },
+    {
+      "alternatives": [
+        {
+          "codec": "plain",
+          "deltaVsCurrent": 10066,
+          "frameBytes": 196497
+        }
+      ],
+      "current": "dictionary",
+      "index": 7,
+      "name": "segment"
+    },
+    {
+      "alternatives": [
+        {
+          "codec": "plain",
+          "deltaVsCurrent": 9530,
+          "frameBytes": 195961
+        }
+      ],
+      "current": "dictionary",
+      "index": 8,
+      "name": "device"
+    },
+    {
+      "alternatives": [
+        {
+          "codec": "plain",
+          "deltaVsCurrent": 10460,
+          "frameBytes": 196891
+        }
+      ],
+      "current": "dictionary",
+      "index": 9,
+      "name": "currency"
+    },
+    {
+      "alternatives": [
+        {
+          "codec": "plain",
+          "deltaVsCurrent": 10122,
+          "frameBytes": 196553
+        }
+      ],
+      "current": "dictionary",
+      "index": 10,
+      "name": "warehouse"
+    },
+    {
+      "alternatives": [
+        {
+          "codec": "plain",
+          "deltaVsCurrent": 7883,
+          "frameBytes": 194314
+        }
+      ],
+      "current": "dictionary",
+      "index": 11,
+      "name": "tag"
+    },
+    {
+      "alternatives": [
+        {
+          "codec": "dictionary",
+          "deltaVsCurrent": 10465,
+          "frameBytes": 196896
+        }
+      ],
+      "current": "plain",
+      "index": 12,
+      "name": "sku"
+    },
+    {
+      "alternatives": [
+        {
+          "codec": "dictionary",
+          "deltaVsCurrent": 8796,
+          "frameBytes": 195227
+        }
+      ],
+      "current": "plain",
+      "index": 13,
+      "name": "order_no"
+    },
+    {
+      "alternatives": [
+        {
+          "codec": "dictionary",
+          "deltaVsCurrent": 9377,
+          "frameBytes": 195808
+        }
+      ],
+      "current": "plain",
+      "index": 14,
+      "name": "customer"
+    },
+    {
+      "alternatives": [
+        {
+          "codec": "plain",
+          "deltaVsCurrent": 8375,
+          "frameBytes": 194806
+        }
+      ],
+      "current": "dictionary",
+      "index": 15,
+      "name": "city"
+    },
+    {
+      "alternatives": [
+        {
+          "codec": "plain",
+          "deltaVsCurrent": 7616,
+          "frameBytes": 194047
+        }
+      ],
+      "current": "dictionary",
+      "index": 16,
+      "name": "note"
+    },
+    {
+      "alternatives": [
+        {
+          "codec": "plain",
+          "deltaVsCurrent": 1848,
+          "frameBytes": 188279
+        }
+      ],
+      "current": "dictionary",
+      "index": 17,
+      "name": "batch"
+    },
+    {
+      "alternatives": [],
+      "current": "plain",
+      "index": 18,
+      "name": "amount"
+    },
+    {
+      "alternatives": [],
+      "current": "plain",
+      "index": 19,
+      "name": "discount"
+    },
+    {
+      "alternatives": [],
+      "current": "plain",
+      "index": 20,
+      "name": "unit_price"
+    },
+    {
+      "alternatives": [],
+      "current": "plain",
+      "index": 21,
+      "name": "weight"
+    },
+    {
+      "alternatives": [
+        {
+          "codec": "delta",
+          "deltaVsCurrent": -49,
+          "frameBytes": 186382
+        }
+      ],
+      "current": "plain",
+      "index": 22,
+      "name": "qty"
+    },
+    {
+      "alternatives": [
+        {
+          "codec": "delta",
+          "deltaVsCurrent": 262,
+          "frameBytes": 186693
+        }
+      ],
+      "current": "plain",
+      "index": 23,
+      "name": "product_id"
+    },
+    {
+      "alternatives": [
+        {
+          "codec": "delta",
+          "deltaVsCurrent": 21,
+          "frameBytes": 186452
+        }
+      ],
+      "current": "plain",
+      "index": 24,
+      "name": "store_id"
+    },
+    {
+      "alternatives": [
+        {
+          "codec": "delta",
+          "deltaVsCurrent": 278,
+          "frameBytes": 186709
+        }
+      ],
+      "current": "plain",
+      "index": 25,
+      "name": "supplier_id"
+    },
+    {
+      "alternatives": [],
+      "current": "plain",
+      "index": 26,
+      "name": "is_new"
+    },
+    {
+      "alternatives": [],
+      "current": "plain",
+      "index": 27,
+      "name": "is_refund"
+    },
+    {
+      "alternatives": [
+        {
+          "codec": "plain",
+          "deltaVsCurrent": 11837,
+          "frameBytes": 198268
+        }
+      ],
+      "current": "dictionary",
+      "index": 28,
+      "name": "coupon_code"
+    },
+    {
+      "alternatives": [],
+      "current": "plain",
+      "index": 29,
+      "name": "score"
+    }
+  ],
+  "baseline": {
+    "firstFrameBytes": 186431,
+    "frameRows": 4000,
+    "streamBytes": 1954709,
+    "zstdLevel": 3
+  },
+  "columnCompressed": [
+    {
+      "bytesL19": 127,
+      "bytesL3": 162,
+      "codec": "delta",
+      "index": 0,
+      "name": "id"
+    },
+    {
+      "bytesL19": 128,
+      "bytesL3": 149,
+      "codec": "delta",
+      "index": 1,
+      "name": "event_ts"
+    },
+    {
+      "bytesL19": 128,
+      "bytesL3": 149,
+      "codec": "delta",
+      "index": 2,
+      "name": "updated_at"
+    },
+    {
+      "bytesL19": 234,
+      "bytesL3": 259,
+      "codec": "dictionary",
+      "index": 3,
+      "name": "region"
+    },
+    {
+      "bytesL19": 1370,
+      "bytesL3": 1539,
+      "codec": "dictionary",
+      "index": 4,
+      "name": "channel"
+    },
+    {
+      "bytesL19": 1558,
+      "bytesL3": 1797,
+      "codec": "dictionary",
+      "index": 5,
+      "name": "status"
+    },
+    {
+      "bytesL19": 1551,
+      "bytesL3": 1731,
+      "codec": "dictionary",
+      "index": 6,
+      "name": "category"
+    },
+    {
+      "bytesL19": 195,
+      "bytesL3": 228,
+      "codec": "dictionary",
+      "index": 7,
+      "name": "segment"
+    },
+    {
+      "bytesL19": 1229,
+      "bytesL3": 1404,
+      "codec": "dictionary",
+      "index": 8,
+      "name": "device"
+    },
+    {
+      "bytesL19": 1551,
+      "bytesL3": 1778,
+      "codec": "dictionary",
+      "index": 9,
+      "name": "currency"
+    },
+    {
+      "bytesL19": 1890,
+      "bytesL3": 1953,
+      "codec": "dictionary",
+      "index": 10,
+      "name": "warehouse"
+    },
+    {
+      "bytesL19": 3373,
+      "bytesL3": 3424,
+      "codec": "dictionary",
+      "index": 11,
+      "name": "tag"
+    },
+    {
+      "bytesL19": 19600,
+      "bytesL3": 25997,
+      "codec": "plain",
+      "index": 12,
+      "name": "sku"
+    },
+    {
+      "bytesL19": 5272,
+      "bytesL3": 14013,
+      "codec": "plain",
+      "index": 13,
+      "name": "order_no"
+    },
+    {
+      "bytesL19": 19321,
+      "bytesL3": 25841,
+      "codec": "plain",
+      "index": 14,
+      "name": "customer"
+    },
+    {
+      "bytesL19": 6584,
+      "bytesL3": 7145,
+      "codec": "dictionary",
+      "index": 15,
+      "name": "city"
+    },
+    {
+      "bytesL19": 10548,
+      "bytesL3": 11687,
+      "codec": "dictionary",
+      "index": 16,
+      "name": "note"
+    },
+    {
+      "bytesL19": 2127,
+      "bytesL3": 2317,
+      "codec": "dictionary",
+      "index": 17,
+      "name": "batch"
+    },
+    {
+      "bytesL19": 14246,
+      "bytesL3": 16702,
+      "codec": "plain",
+      "index": 18,
+      "name": "amount"
+    },
+    {
+      "bytesL19": 14106,
+      "bytesL3": 16671,
+      "codec": "plain",
+      "index": 19,
+      "name": "discount"
+    },
+    {
+      "bytesL19": 14238,
+      "bytesL3": 16668,
+      "codec": "plain",
+      "index": 20,
+      "name": "unit_price"
+    },
+    {
+      "bytesL19": 14379,
+      "bytesL3": 16689,
+      "codec": "plain",
+      "index": 21,
+      "name": "weight"
+    },
+    {
+      "bytesL19": 6148,
+      "bytesL3": 6925,
+      "codec": "plain",
+      "index": 22,
+      "name": "qty"
+    },
+    {
+      "bytesL19": 8684,
+      "bytesL3": 8910,
+      "codec": "plain",
+      "index": 23,
+      "name": "product_id"
+    },
+    {
+      "bytesL19": 4731,
+      "bytesL3": 5654,
+      "codec": "plain",
+      "index": 24,
+      "name": "store_id"
+    },
+    {
+      "bytesL19": 3740,
+      "bytesL3": 4532,
+      "codec": "plain",
+      "index": 25,
+      "name": "supplier_id"
+    },
+    {
+      "bytesL19": 130,
+      "bytesL3": 144,
+      "codec": "plain",
+      "index": 26,
+      "name": "is_new"
+    },
+    {
+      "bytesL19": 130,
+      "bytesL3": 144,
+      "codec": "plain",
+      "index": 27,
+      "name": "is_refund"
+    },
+    {
+      "bytesL19": 4268,
+      "bytesL3": 4414,
+      "codec": "dictionary",
+      "index": 28,
+      "name": "coupon_code"
+    },
+    {
+      "bytesL19": 9819,
+      "bytesL3": 12127,
+      "codec": "plain",
+      "index": 29,
+      "name": "score"
+    }
+  ],
+  "columnCompressedSum": {
+    "bytesL19": 171405,
+    "bytesL3": 211153
+  },
+  "columnStats": [
+    {
+      "codec": "delta",
+      "index": 0,
+      "monotonic_ratio": 1.0,
+      "name": "id",
+      "ndv_ratio": 1.0,
+      "non_null_rows": 2000,
+      "rule": "r3",
+      "run_ratio": 0.0,
+      "type": "Int64"
+    },
+    {
+      "codec": "delta",
+      "index": 1,
+      "monotonic_ratio": 1.0,
+      "name": "event_ts",
+      "ndv_ratio": 1.0,
+      "non_null_rows": 2000,
+      "rule": "r3",
+      "run_ratio": 0.0,
+      "type": "Int64"
+    },
+    {
+      "codec": "delta",
+      "index": 2,
+      "monotonic_ratio": 1.0,
+      "name": "updated_at",
+      "ndv_ratio": 1.0,
+      "non_null_rows": 2000,
+      "rule": "r3",
+      "run_ratio": 0.0,
+      "type": "Int64"
+    },
+    {
+      "codec": "dictionary",
+      "index": 3,
+      "monotonic_ratio": 0.5002501250625313,
+      "name": "region",
+      "ndv_ratio": 0.004,
+      "non_null_rows": 2000,
+      "rule": "r2",
+      "run_ratio": 0.0,
+      "type": "Utf8"
+    },
+    {
+      "codec": "dictionary",
+      "index": 4,
+      "monotonic_ratio": 0.5017508754377189,
+      "name": "channel",
+      "ndv_ratio": 0.003,
+      "non_null_rows": 2000,
+      "rule": "r2",
+      "run_ratio": 0.0,
+      "type": "Utf8"
+    },
+    {
+      "codec": "dictionary",
+      "index": 5,
+      "monotonic_ratio": 0.59879939969985,
+      "name": "status",
+      "ndv_ratio": 0.0025,
+      "non_null_rows": 2000,
+      "rule": "r2",
+      "run_ratio": 0.19609804902451225,
+      "type": "Utf8"
+    },
+    {
+      "codec": "dictionary",
+      "index": 6,
+      "monotonic_ratio": 0.512256128064032,
+      "name": "category",
+      "ndv_ratio": 0.006,
+      "non_null_rows": 2000,
+      "rule": "r2",
+      "run_ratio": 0.0,
+      "type": "Utf8"
+    },
+    {
+      "codec": "dictionary",
+      "index": 7,
+      "monotonic_ratio": 0.7503751875937968,
+      "name": "segment",
+      "ndv_ratio": 0.002,
+      "non_null_rows": 2000,
+      "rule": "r2",
+      "run_ratio": 0.0,
+      "type": "Utf8"
+    },
+    {
+      "codec": "dictionary",
+      "index": 8,
+      "monotonic_ratio": 0.6683341670835418,
+      "name": "device",
+      "ndv_ratio": 0.0015,
+      "non_null_rows": 2000,
+      "rule": "r2",
+      "run_ratio": 0.33466733366683343,
+      "type": "Utf8"
+    },
+    {
+      "codec": "dictionary",
+      "index": 9,
+      "monotonic_ratio": 0.6053026513256629,
+      "name": "currency",
+      "ndv_ratio": 0.0025,
+      "non_null_rows": 2000,
+      "rule": "r2",
+      "run_ratio": 0.18259129564782392,
+      "type": "Utf8"
+    },
+    {
+      "codec": "dictionary",
+      "index": 10,
+      "monotonic_ratio": 0.5047523761880941,
+      "name": "warehouse",
+      "ndv_ratio": 0.005,
+      "non_null_rows": 2000,
+      "rule": "r2",
+      "run_ratio": 0.0,
+      "type": "Utf8"
+    },
+    {
+      "codec": "dictionary",
+      "index": 11,
+      "monotonic_ratio": 0.5007503751875938,
+      "name": "tag",
+      "ndv_ratio": 0.025,
+      "non_null_rows": 2000,
+      "rule": "r2",
+      "run_ratio": 0.0,
+      "type": "Utf8"
+    },
+    {
+      "codec": "plain",
+      "index": 12,
+      "monotonic_ratio": 0.5022511255627814,
+      "name": "sku",
+      "ndv_ratio": 0.9965,
+      "non_null_rows": 2000,
+      "rule": "r4",
+      "run_ratio": 0.0,
+      "type": "Utf8"
+    },
+    {
+      "codec": "plain",
+      "index": 13,
+      "monotonic_ratio": 1.0,
+      "name": "order_no",
+      "ndv_ratio": 1.0,
+      "non_null_rows": 2000,
+      "rule": "r4",
+      "run_ratio": 0.0,
+      "type": "Utf8"
+    },
+    {
+      "codec": "plain",
+      "index": 14,
+      "monotonic_ratio": 0.5047523761880941,
+      "name": "customer",
+      "ndv_ratio": 0.9905,
+      "non_null_rows": 2000,
+      "rule": "r4",
+      "run_ratio": 0.0,
+      "type": "Utf8"
+    },
+    {
+      "codec": "dictionary",
+      "index": 15,
+      "monotonic_ratio": 0.5032516258129065,
+      "name": "city",
+      "ndv_ratio": 0.15,
+      "non_null_rows": 2000,
+      "rule": "r2",
+      "run_ratio": 0.0,
+      "type": "Utf8"
+    },
+    {
+      "codec": "dictionary",
+      "index": 16,
+      "monotonic_ratio": 0.5092546273136568,
+      "name": "note",
+      "ndv_ratio": 0.4405,
+      "non_null_rows": 2000,
+      "rule": "r2",
+      "run_ratio": 0.0,
+      "type": "Utf8"
+    },
+    {
+      "codec": "dictionary",
+      "index": 17,
+      "monotonic_ratio": 0.5412706353176588,
+      "name": "batch",
+      "ndv_ratio": 0.01,
+      "non_null_rows": 2000,
+      "rule": "r2",
+      "run_ratio": 0.0,
+      "type": "Utf8"
+    },
+    {
+      "codec": "plain",
+      "index": 18,
+      "monotonic_ratio": 0.5107553776888444,
+      "name": "amount",
+      "ndv_ratio": 0.999,
+      "non_null_rows": 2000,
+      "rule": "r1",
+      "run_ratio": 0.0,
+      "type": "Float64"
+    },
+    {
+      "codec": "plain",
+      "index": 19,
+      "monotonic_ratio": 0.5032516258129065,
+      "name": "discount",
+      "ndv_ratio": 0.9995,
+      "non_null_rows": 2000,
+      "rule": "r1",
+      "run_ratio": 0.0,
+      "type": "Float64"
+    },
+    {
+      "codec": "plain",
+      "index": 20,
+      "monotonic_ratio": 0.5002501250625313,
+      "name": "unit_price",
+      "ndv_ratio": 0.9995,
+      "non_null_rows": 2000,
+      "rule": "r1",
+      "run_ratio": 0.0,
+      "type": "Float64"
+    },
+    {
+      "codec": "plain",
+      "index": 21,
+      "monotonic_ratio": 0.5012506253126563,
+      "name": "weight",
+      "ndv_ratio": 0.999,
+      "non_null_rows": 2000,
+      "rule": "r1",
+      "run_ratio": 0.0,
+      "type": "Float64"
+    },
+    {
+      "codec": "plain",
+      "index": 22,
+      "monotonic_ratio": 0.5107553776888444,
+      "name": "qty",
+      "ndv_ratio": 0.246,
+      "non_null_rows": 2000,
+      "rule": "r4",
+      "run_ratio": 0.0,
+      "type": "Int32"
+    },
+    {
+      "codec": "plain",
+      "index": 23,
+      "monotonic_ratio": 0.5002501250625313,
+      "name": "product_id",
+      "ndv_ratio": 0.8155,
+      "non_null_rows": 2000,
+      "rule": "r4",
+      "run_ratio": 0.0,
+      "type": "Int32"
+    },
+    {
+      "codec": "plain",
+      "index": 24,
+      "monotonic_ratio": 0.5022511255627814,
+      "name": "store_id",
+      "ndv_ratio": 0.1,
+      "non_null_rows": 2000,
+      "rule": "r4",
+      "run_ratio": 0.0,
+      "type": "Int32"
+    },
+    {
+      "codec": "plain",
+      "index": 25,
+      "monotonic_ratio": 0.5047523761880941,
+      "name": "supplier_id",
+      "ndv_ratio": 0.025,
+      "non_null_rows": 2000,
+      "rule": "r4",
+      "run_ratio": 0.0,
+      "type": "Int32"
+    },
+    {
+      "codec": "plain",
+      "index": 26,
+      "monotonic_ratio": 0.5002501250625313,
+      "name": "is_new",
+      "ndv_ratio": 0.001,
+      "non_null_rows": 2000,
+      "rule": "r4",
+      "run_ratio": 0.0,
+      "type": "Int8"
+    },
+    {
+      "codec": "plain",
+      "index": 27,
+      "monotonic_ratio": 0.5002501250625313,
+      "name": "is_refund",
+      "ndv_ratio": 0.001,
+      "non_null_rows": 2000,
+      "rule": "r4",
+      "run_ratio": 0.0,
+      "type": "Int8"
+    },
+    {
+      "codec": "dictionary",
+      "index": 28,
+      "monotonic_ratio": 0.5027472527472527,
+      "name": "coupon_code",
+      "ndv_ratio": 0.05241090146750524,
+      "non_null_rows": 1908,
+      "rule": "r2",
+      "run_ratio": 0.0,
+      "type": "Utf8"
+    },
+    {
+      "codec": "plain",
+      "index": 29,
+      "monotonic_ratio": 0.5022511255627814,
+      "name": "score",
+      "ndv_ratio": 0.9025,
+      "non_null_rows": 2000,
+      "rule": "r1",
+      "run_ratio": 0.0,
+      "type": "Float32"
+    }
+  ],
+  "columnWidths": [
+    {
+      "bytesPerRow": 8.0,
+      "codec": "delta",
+      "index": 0,
+      "name": "id",
+      "physicalBytes": 32000
+    },
+    {
+      "bytesPerRow": 8.0,
+      "codec": "delta",
+      "index": 1,
+      "name": "event_ts",
+      "physicalBytes": 32000
+    },
+    {
+      "bytesPerRow": 8.0,
+      "codec": "delta",
+      "index": 2,
+      "name": "updated_at",
+      "physicalBytes": 32000
+    },
+    {
+      "bytesPerRow": 1.02375,
+      "codec": "dictionary",
+      "index": 3,
+      "name": "region",
+      "physicalBytes": 4095
+    },
+    {
+      "bytesPerRow": 1.01325,
+      "codec": "dictionary",
+      "index": 4,
+      "name": "channel",
+      "physicalBytes": 4053
+    },
+    {
+      "bytesPerRow": 1.01225,
+      "codec": "dictionary",
+      "index": 5,
+      "name": "status",
+      "physicalBytes": 4049
+    },
+    {
+      "bytesPerRow": 1.02625,
+      "codec": "dictionary",
+      "index": 6,
+      "name": "category",
+      "physicalBytes": 4105
+    },
+    {
+      "bytesPerRow": 1.00775,
+      "codec": "dictionary",
+      "index": 7,
+      "name": "segment",
+      "physicalBytes": 4031
+    },
+    {
+      "bytesPerRow": 1.007,
+      "codec": "dictionary",
+      "index": 8,
+      "name": "device",
+      "physicalBytes": 4028
+    },
+    {
+      "bytesPerRow": 1.00975,
+      "codec": "dictionary",
+      "index": 9,
+      "name": "currency",
+      "physicalBytes": 4039
+    },
+    {
+      "bytesPerRow": 1.0235,
+      "codec": "dictionary",
+      "index": 10,
+      "name": "warehouse",
+      "physicalBytes": 4094
+    },
+    {
+      "bytesPerRow": 1.0885,
+      "codec": "dictionary",
+      "index": 11,
+      "name": "tag",
+      "physicalBytes": 4354
+    },
+    {
+      "bytesPerRow": 16.001,
+      "codec": "plain",
+      "index": 12,
+      "name": "sku",
+      "physicalBytes": 64004
+    },
+    {
+      "bytesPerRow": 18.001,
+      "codec": "plain",
+      "index": 13,
+      "name": "order_no",
+      "physicalBytes": 72004
+    },
+    {
+      "bytesPerRow": 16.001,
+      "codec": "plain",
+      "index": 14,
+      "name": "customer",
+      "physicalBytes": 64004
+    },
+    {
+      "bytesPerRow": 3.276,
+      "codec": "dictionary",
+      "index": 15,
+      "name": "city",
+      "physicalBytes": 13104
+    },
+    {
+      "bytesPerRow": 6.21275,
+      "codec": "dictionary",
+      "index": 16,
+      "name": "note",
+      "physicalBytes": 24851
+    },
+    {
+      "bytesPerRow": 1.091,
+      "codec": "dictionary",
+      "index": 17,
+      "name": "batch",
+      "physicalBytes": 4364
+    },
+    {
+      "bytesPerRow": 8.0,
+      "codec": "plain",
+      "index": 18,
+      "name": "amount",
+      "physicalBytes": 32000
+    },
+    {
+      "bytesPerRow": 8.0,
+      "codec": "plain",
+      "index": 19,
+      "name": "discount",
+      "physicalBytes": 32000
+    },
+    {
+      "bytesPerRow": 8.0,
+      "codec": "plain",
+      "index": 20,
+      "name": "unit_price",
+      "physicalBytes": 32000
+    },
+    {
+      "bytesPerRow": 8.0,
+      "codec": "plain",
+      "index": 21,
+      "name": "weight",
+      "physicalBytes": 32000
+    },
+    {
+      "bytesPerRow": 4.0,
+      "codec": "plain",
+      "index": 22,
+      "name": "qty",
+      "physicalBytes": 16000
+    },
+    {
+      "bytesPerRow": 4.0,
+      "codec": "plain",
+      "index": 23,
+      "name": "product_id",
+      "physicalBytes": 16000
+    },
+    {
+      "bytesPerRow": 4.0,
+      "codec": "plain",
+      "index": 24,
+      "name": "store_id",
+      "physicalBytes": 16000
+    },
+    {
+      "bytesPerRow": 4.0,
+      "codec": "plain",
+      "index": 25,
+      "name": "supplier_id",
+      "physicalBytes": 16000
+    },
+    {
+      "bytesPerRow": 1.0,
+      "codec": "plain",
+      "index": 26,
+      "name": "is_new",
+      "physicalBytes": 4000
+    },
+    {
+      "bytesPerRow": 1.0,
+      "codec": "plain",
+      "index": 27,
+      "name": "is_refund",
+      "physicalBytes": 4000
+    },
+    {
+      "bytesPerRow": 1.326,
+      "codec": "dictionary",
+      "index": 28,
+      "name": "coupon_code",
+      "physicalBytes": 5304
+    },
+    {
+      "bytesPerRow": 4.0,
+      "codec": "plain",
+      "index": 29,
+      "name": "score",
+      "physicalBytes": 16000
+    }
+  ],
+  "columns": 30,
+  "combinedScenario": {
+    "19": {
+      "dataBytesNoReuse": 1482951,
+      "dataBytesWithReuse": 1442151,
+      "dictReuseSavings": 40800,
+      "ratioOfGzip": 0.46683230649362245,
+      "streamBytesWithReuse": 1443375,
+      "zstdLevel": 19
+    },
+    "9": {
+      "dataBytesNoReuse": 1674359,
+      "dataBytesWithReuse": 1624484,
+      "dictReuseSavings": 49875,
+      "ratioOfGzip": 0.5258044619902201,
+      "streamBytesWithReuse": 1625708,
+      "zstdLevel": 9
+    }
+  },
+  "generatedAt": "unix:1797704605",
+  "levelAndPage": [
+    {
+      "bytesPerRow": 48.867725,
+      "dataBytes": 1952887,
+      "dataFrames": 10,
+      "encodeMsP50": 3.9564989999999995,
+      "encodeMsP95": 4.124664,
+      "encodeMsPerFrameMean": 3.9949343999999996,
+      "encodeMsTotal": 39.949343999999996,
+      "endBytes": 111,
+      "firstFrameBytes": 195154,
+      "firstFrameEncodeMs": 4.124664,
+      "frameRows": 4000,
+      "schemaBytes": 1711,
+      "streamBytes": 1954709,
+      "zstdLevel": 3
+    },
+    {
+      "bytesPerRow": 46.582425,
+      "dataBytes": 1861475,
+      "dataFrames": 10,
+      "encodeMsP50": 7.42471,
+      "encodeMsP95": 7.472477,
+      "encodeMsPerFrameMean": 7.4221881,
+      "encodeMsTotal": 74.221881,
+      "endBytes": 111,
+      "firstFrameBytes": 186431,
+      "firstFrameEncodeMs": 7.440866,
+      "frameRows": 4000,
+      "schemaBytes": 1711,
+      "streamBytes": 1863297,
+      "zstdLevel": 6
+    },
+    {
+      "bytesPerRow": 45.8544,
+      "dataBytes": 1832354,
+      "dataFrames": 10,
+      "encodeMsP50": 10.427739,
+      "encodeMsP95": 16.590601,
+      "encodeMsPerFrameMean": 11.6063729,
+      "encodeMsTotal": 116.06372900000001,
+      "endBytes": 111,
+      "firstFrameBytes": 183434,
+      "firstFrameEncodeMs": 16.234479,
+      "frameRows": 4000,
+      "schemaBytes": 1711,
+      "streamBytes": 1834176,
+      "zstdLevel": 9
+    },
+    {
+      "bytesPerRow": 39.492175,
+      "dataBytes": 1577865,
+      "dataFrames": 10,
+      "encodeMsP50": 99.032228,
+      "encodeMsP95": 115.93550800000001,
+      "encodeMsPerFrameMean": 100.74476050000001,
+      "encodeMsTotal": 1007.4476050000001,
+      "endBytes": 111,
+      "firstFrameBytes": 157747,
+      "firstFrameEncodeMs": 115.93550800000001,
+      "frameRows": 4000,
+      "schemaBytes": 1711,
+      "streamBytes": 1579687,
+      "zstdLevel": 19
+    },
+    {
+      "bytesPerRow": 54.307725,
+      "dataBytes": 2170487,
+      "dataFrames": 20,
+      "encodeMsP50": 2.267935,
+      "encodeMsP95": 2.443951,
+      "encodeMsPerFrameMean": 2.3184650999999996,
+      "encodeMsTotal": 46.36930199999999,
+      "endBytes": 111,
+      "firstFrameBytes": 108479,
+      "firstFrameEncodeMs": 2.3029800000000002,
+      "frameRows": 2000,
+      "schemaBytes": 1711,
+      "streamBytes": 2172309,
+      "zstdLevel": 3
+    },
+    {
+      "bytesPerRow": 51.7989,
+      "dataBytes": 2070134,
+      "dataFrames": 20,
+      "encodeMsP50": 4.120146,
+      "encodeMsP95": 4.791716,
+      "encodeMsPerFrameMean": 4.27180845,
+      "encodeMsTotal": 85.436169,
+      "endBytes": 111,
+      "firstFrameBytes": 103583,
+      "firstFrameEncodeMs": 4.791716,
+      "frameRows": 2000,
+      "schemaBytes": 1711,
+      "streamBytes": 2071956,
+      "zstdLevel": 6
+    },
+    {
+      "bytesPerRow": 51.35155,
+      "dataBytes": 2052240,
+      "dataFrames": 20,
+      "encodeMsP50": 5.309000999999999,
+      "encodeMsP95": 6.36737,
+      "encodeMsPerFrameMean": 5.601023250000001,
+      "encodeMsTotal": 112.02046500000002,
+      "endBytes": 111,
+      "firstFrameBytes": 102715,
+      "firstFrameEncodeMs": 6.36737,
+      "frameRows": 2000,
+      "schemaBytes": 1711,
+      "streamBytes": 2054062,
+      "zstdLevel": 9
+    },
+    {
+      "bytesPerRow": 41.1727,
+      "dataBytes": 1645086,
+      "dataFrames": 20,
+      "encodeMsP50": 55.465311,
+      "encodeMsP95": 59.114702,
+      "encodeMsPerFrameMean": 55.928157549999995,
+      "encodeMsTotal": 1118.5631509999998,
+      "endBytes": 111,
+      "firstFrameBytes": 82176,
+      "firstFrameEncodeMs": 60.759434,
+      "frameRows": 2000,
+      "schemaBytes": 1711,
+      "streamBytes": 1646908,
+      "zstdLevel": 19
+    }
+  ],
+  "path": "fixtures/sales-5m.parquet",
+  "perColumnRaw": {
+    "amount": {
+      "codec": "plain",
+      "physicalBytes": 32000
+    },
+    "batch": {
+      "codec": "dictionary",
+      "physicalBytes": 4364
+    },
+    "category": {
+      "codec": "dictionary",
+      "physicalBytes": 4105
+    },
+    "channel": {
+      "codec": "dictionary",
+      "physicalBytes": 4053
+    },
+    "city": {
+      "codec": "dictionary",
+      "physicalBytes": 13104
+    },
+    "coupon_code": {
+      "codec": "dictionary",
+      "physicalBytes": 5304
+    },
+    "currency": {
+      "codec": "dictionary",
+      "physicalBytes": 4039
+    },
+    "customer": {
+      "codec": "plain",
+      "physicalBytes": 64004
+    },
+    "device": {
+      "codec": "dictionary",
+      "physicalBytes": 4028
+    },
+    "discount": {
+      "codec": "plain",
+      "physicalBytes": 32000
+    },
+    "event_ts": {
+      "codec": "delta",
+      "physicalBytes": 32000
+    },
+    "id": {
+      "codec": "delta",
+      "physicalBytes": 32000
+    },
+    "is_new": {
+      "codec": "plain",
+      "physicalBytes": 4000
+    },
+    "is_refund": {
+      "codec": "plain",
+      "physicalBytes": 4000
+    },
+    "note": {
+      "codec": "dictionary",
+      "physicalBytes": 24851
+    },
+    "order_no": {
+      "codec": "plain",
+      "physicalBytes": 72004
+    },
+    "product_id": {
+      "codec": "plain",
+      "physicalBytes": 16000
+    },
+    "qty": {
+      "codec": "plain",
+      "physicalBytes": 16000
+    },
+    "region": {
+      "codec": "dictionary",
+      "physicalBytes": 4095
+    },
+    "score": {
+      "codec": "plain",
+      "physicalBytes": 16000
+    },
+    "segment": {
+      "codec": "dictionary",
+      "physicalBytes": 4031
+    },
+    "sku": {
+      "codec": "plain",
+      "physicalBytes": 64004
+    },
+    "status": {
+      "codec": "dictionary",
+      "physicalBytes": 4049
+    },
+    "store_id": {
+      "codec": "plain",
+      "physicalBytes": 16000
+    },
+    "supplier_id": {
+      "codec": "plain",
+      "physicalBytes": 16000
+    },
+    "tag": {
+      "codec": "dictionary",
+      "physicalBytes": 4354
+    },
+    "unit_price": {
+      "codec": "plain",
+      "physicalBytes": 32000
+    },
+    "updated_at": {
+      "codec": "delta",
+      "physicalBytes": 32000
+    },
+    "warehouse": {
+      "codec": "dictionary",
+      "physicalBytes": 4094
+    },
+    "weight": {
+      "codec": "plain",
+      "physicalBytes": 32000
+    }
+  },
+  "proposals": [
+    {
+      "framedDataBytes": 1952887,
+      "id": "frame_boundary_single_40k",
+      "note": "把 4 万行放进 1 个 DATA 帧（当前硬界 4000 行，需协议变更）",
+      "reclaimableBytes": 146604,
+      "singleFrameBytes": 1806283,
+      "zstdLevel": 3
+    },
+    {
+      "framedDataBytes": 1832354,
+      "id": "frame_boundary_single_40k",
+      "note": "把 4 万行放进 1 个 DATA 帧（当前硬界 4000 行，需协议变更）",
+      "reclaimableBytes": 167862,
+      "singleFrameBytes": 1664492,
+      "zstdLevel": 9
+    },
+    {
+      "framedDataBytes": 1577865,
+      "id": "frame_boundary_single_40k",
+      "note": "把 4 万行放进 1 个 DATA 帧（当前硬界 4000 行，需协议变更）",
+      "reclaimableBytes": 183973,
+      "singleFrameBytes": 1393892,
+      "zstdLevel": 19
+    },
+    {
+      "baselineFrameBytes": 195154,
+      "id": "int_narrowing",
+      "narrowedFrameBytes": 189874,
+      "note": "Int32 → Int8/Int16：qty,product_id,store_id,supplier_id（需 profile 变更）",
+      "reclaimablePerFrameBytes": 5280,
+      "zstdLevel": 3
+    },
+    {
+      "baselineFrameBytes": 183434,
+      "id": "int_narrowing",
+      "narrowedFrameBytes": 179053,
+      "note": "Int32 → Int8/Int16：qty,product_id,store_id,supplier_id（需 profile 变更）",
+      "reclaimablePerFrameBytes": 4381,
+      "zstdLevel": 9
+    },
+    {
+      "baselineFrameBytes": 157747,
+      "id": "int_narrowing",
+      "narrowedFrameBytes": 155159,
+      "note": "Int32 → Int8/Int16：qty,product_id,store_id,supplier_id（需 profile 变更）",
+      "reclaimablePerFrameBytes": 2588,
+      "zstdLevel": 19
+    },
+    {
+      "baselineFrameBytes": 195154,
+      "id": "text_prefix_delta",
+      "note": "order_no 剥掉常量前缀后按 Int32 delta 承载（新 codec，需 profile 变更）",
+      "proxyFrameBytes": 183433,
+      "reclaimablePerFrameBytes": 11721,
+      "zstdLevel": 3
+    },
+    {
+      "baselineFrameBytes": 183434,
+      "id": "text_prefix_delta",
+      "note": "order_no 剥掉常量前缀后按 Int32 delta 承载（新 codec，需 profile 变更）",
+      "proxyFrameBytes": 171938,
+      "reclaimablePerFrameBytes": 11496,
+      "zstdLevel": 9
+    },
+    {
+      "baselineFrameBytes": 157747,
+      "id": "text_prefix_delta",
+      "note": "order_no 剥掉常量前缀后按 Int32 delta 承载（新 codec，需 profile 变更）",
+      "proxyFrameBytes": 151291,
+      "reclaimablePerFrameBytes": 6456,
+      "zstdLevel": 19
+    }
+  ],
+  "redundancy": {
+    "frame": {
+      "alignmentPaddingBytes": 105,
+      "compressedFrame": 186431,
+      "dictBytes": 27840,
+      "dictMessageMetaBytes": 104,
+      "dictMessages": 13,
+      "frameRows": 4000,
+      "headerPlusPrefix": 48,
+      "recordBatchMessageBytes": 574720,
+      "recordBatchMetadataBytes": 1592,
+      "shape": "zstd(字典消息 + RecordBatch 消息)",
+      "uncompressedBody": 602560
+    },
+    "schema": {
+      "schemaFrameWithStats": 1711,
+      "schemaFrameWithoutStats": 1152,
+      "statsJsonBytes": 3678,
+      "statsReclaimableBytes": 559
+    },
+    "window": {
+      "dictBytesAllFrames": 277440,
+      "dictRepeatReclaimableByLevel": {
+        "19": 43344,
+        "3": 53472,
+        "9": 43082
+      },
+      "dictRepeatReclaimableBytes": 53472,
+      "frames": 10,
+      "headerPrefixAllFrames": 480
+    }
+  },
+  "rows": 40000,
+  "sampleRows": 2000
+}

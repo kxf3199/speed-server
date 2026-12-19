@@ -9,7 +9,7 @@ use arrow::datatypes::SchemaRef;
 use crate::codec::CodecProfile;
 use crate::error::{EndBody, ErrorBody};
 use crate::frame::{FrameHeader, FrameType, ProtocolError, RawFrame, MAX_PAYLOAD_UNCOMPRESSED};
-use crate::payload::{decode_payload, encode_payload, PayloadPrefix};
+use crate::payload::{decode_payload, encode_payload_at_level, PayloadPrefix, ZSTD_LEVEL};
 use crate::schema::{decode_schema_body, encode_schema_body, encode_schema_message, SchemaBody};
 use crate::stats::SchemaStats;
 
@@ -27,6 +27,7 @@ pub enum DecodedFrameBody {
 fn seal(
     schema_hash: u64,
     body: &[u8],
+    level: i32,
     header: impl FnOnce(u32, u32) -> FrameHeader,
 ) -> Result<Vec<u8>, ProtocolError> {
     if body.len() > MAX_PAYLOAD_UNCOMPRESSED as usize {
@@ -35,7 +36,7 @@ fn seal(
         ));
     }
     let prefix = PayloadPrefix::new(schema_hash, body.len() as u32);
-    let encoded = encode_payload(prefix, body)?;
+    let encoded = encode_payload_at_level(prefix, body, level)?;
     let header = header(encoded.len() as u32, encoded.crc32);
     let mut frame = header.encode()?.to_vec();
     frame.extend_from_slice(&encoded.payload);
@@ -49,7 +50,7 @@ pub fn encode_schema_frame(
     schema_hash: u64,
 ) -> Result<Vec<u8>, ProtocolError> {
     let body = encode_schema_body(schema_message, stats)?;
-    seal(schema_hash, &body, FrameHeader::schema)
+    seal(schema_hash, &body, ZSTD_LEVEL, FrameHeader::schema)
 }
 
 /// DATA 帧：自包含字典 + RecordBatch。
@@ -60,13 +61,32 @@ pub fn encode_data_frame(
     frame_index: u64,
     row_offset: u64,
 ) -> Result<Vec<u8>, ProtocolError> {
+    encode_data_frame_at_level(
+        batch,
+        profile,
+        schema_hash,
+        frame_index,
+        row_offset,
+        ZSTD_LEVEL,
+    )
+}
+
+/// 指定 Zstd 级别的 DATA 帧（`/stream` 第 4 帧起走 bulk 级别）。
+pub fn encode_data_frame_at_level(
+    batch: &RecordBatch,
+    profile: &CodecProfile,
+    schema_hash: u64,
+    frame_index: u64,
+    row_offset: u64,
+    level: i32,
+) -> Result<Vec<u8>, ProtocolError> {
     let row_count = u32::try_from(batch.num_rows())
         .map_err(|_| ProtocolError::InvalidDataRowCount(u32::MAX))?;
     if row_count == 0 {
         return Err(ProtocolError::InvalidDataRowCount(0));
     }
     let body = crate::codec::encode_data_payload(batch, profile)?;
-    seal(schema_hash, &body, |payload_len, crc32| {
+    seal(schema_hash, &body, level, |payload_len, crc32| {
         FrameHeader::data(frame_index, row_offset, row_count, payload_len, crc32)
     })
 }
@@ -74,13 +94,13 @@ pub fn encode_data_frame(
 /// ERROR 帧：`ErrorBody` JSON。
 pub fn encode_error_frame(body: &ErrorBody, schema_hash: u64) -> Result<Vec<u8>, ProtocolError> {
     let bytes = serde_json::to_vec(body)?;
-    seal(schema_hash, &bytes, FrameHeader::error)
+    seal(schema_hash, &bytes, ZSTD_LEVEL, FrameHeader::error)
 }
 
 /// END 帧：`EndBody` JSON。
 pub fn encode_end_frame(body: &EndBody, schema_hash: u64) -> Result<Vec<u8>, ProtocolError> {
     let bytes = serde_json::to_vec(body)?;
-    seal(schema_hash, &bytes, FrameHeader::end)
+    seal(schema_hash, &bytes, ZSTD_LEVEL, FrameHeader::end)
 }
 
 /// HEARTBEAT：36 B 纯帧头，其余字段全 0。
@@ -330,7 +350,7 @@ mod tests {
     fn oversized_bodies_are_rejected_before_compression() {
         let body = vec![0u8; MAX_PAYLOAD_UNCOMPRESSED as usize + 1];
         assert!(matches!(
-            seal(0, &body, FrameHeader::schema),
+            seal(0, &body, ZSTD_LEVEL, FrameHeader::schema),
             Err(ProtocolError::UncompressedTooLarge(_))
         ));
     }
@@ -346,7 +366,7 @@ mod tests {
             state ^= state << 5;
             *byte = state as u8;
         }
-        match seal(0, &body, FrameHeader::schema) {
+        match seal(0, &body, ZSTD_LEVEL, FrameHeader::schema) {
             Err(ProtocolError::PayloadTooLarge(len)) => {
                 assert!(len > MAX_PAYLOAD_COMPRESSED);
             }

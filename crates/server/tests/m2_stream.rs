@@ -207,7 +207,7 @@ async fn stream_emits_schema_data_end_with_contiguous_offsets() {
     assert_eq!(header(&response, "content-type"), STREAM_CONTENT_TYPE);
     assert_eq!(header(&response, "cache-control"), "no-store");
     assert_eq!(header(&response, "x-accel-buffering"), "no");
-    assert_eq!(header(&response, "x-speedteam-codec-profile"), "v2");
+    assert_eq!(header(&response, "x-speedteam-codec-profile"), "v3");
     assert_eq!(
         header(&response, "x-speedteam-rows-total"),
         ROWS.to_string()

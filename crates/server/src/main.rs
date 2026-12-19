@@ -5,11 +5,19 @@ use std::error::Error;
 use speedteam_server::{build_router, AppState, ServerConfig};
 use tracing_subscriber::EnvFilter;
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn Error>> {
+fn main() -> Result<(), Box<dyn Error>> {
     init_tracing();
 
     let config = ServerConfig::from_env()?;
+    // ADR v1.5 §8.2：L19 编码在阻塞池执行，池大小可配，避免占满 async reactor。
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .max_blocking_threads(config.blocking_threads)
+        .build()?;
+    runtime.block_on(run(config))
+}
+
+async fn run(config: ServerConfig) -> Result<(), Box<dyn Error>> {
     let bind = config.bind;
     let data_root = config.data_root.clone();
     let table_stream_enabled = config.table_stream_enabled;

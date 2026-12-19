@@ -3,8 +3,8 @@
 use arrow::record_batch::RecordBatch;
 use axum::body::Bytes;
 use speedteam_protocol::{
-    encode_data_frame, encode_end_frame, encode_error_frame, encode_heartbeat_frame, CodecProfile,
-    EndBody, EndReason, ErrorBody, ProtocolError,
+    encode_data_frame_at_level, encode_end_frame, encode_error_frame, encode_heartbeat_frame,
+    CodecProfile, EndBody, EndReason, ErrorBody, ProtocolError,
 };
 
 /// 单个连接内的帧序号与计数。
@@ -14,6 +14,8 @@ pub struct FrameWriter {
     frame_index: u64,
     frames_sent: u64,
     rows_sent: u64,
+    bootstrap_level: i32,
+    steady_level: i32,
 }
 
 impl FrameWriter {
@@ -23,6 +25,24 @@ impl FrameWriter {
             frame_index: 0,
             frames_sent: 0,
             rows_sent: 0,
+            bootstrap_level: speedteam_protocol::ZSTD_LEVEL,
+            steady_level: speedteam_protocol::ZSTD_LEVEL_BULK,
+        }
+    }
+
+    /// 覆盖 Zstd 分级（ADR v1.5 §8.2；回退 L6 时两级都传 6）。
+    pub fn with_levels(mut self, bootstrap_level: i32, steady_level: i32) -> Self {
+        self.bootstrap_level = bootstrap_level;
+        self.steady_level = steady_level;
+        self
+    }
+
+    /// 当前帧应使用的 Zstd 级别（前 3 帧 bootstrap，其后 steady）。
+    fn level_for(&self) -> i32 {
+        if self.frame_index < speedteam_protocol::ZSTD_BULK_AFTER_FRAMES {
+            self.bootstrap_level
+        } else {
+            self.steady_level
         }
     }
 
@@ -43,18 +63,23 @@ impl FrameWriter {
     }
 
     /// DATA 帧：`frame_index` 从 0 连续递增，`row_offset` 为绝对行号。
+    ///
+    /// profile v3：前 3 帧 L6、其余 L19；本方法只在生产者线程（`spawn_blocking`）里调用，
+    /// 满足「L19 不得占用 async reactor」。
     pub fn data(
         &mut self,
         batch: &RecordBatch,
         profile: &CodecProfile,
         row_offset: u64,
     ) -> Result<Bytes, ProtocolError> {
-        let bytes = encode_data_frame(
+        let level = self.level_for();
+        let bytes = encode_data_frame_at_level(
             batch,
             profile,
             self.schema_hash,
             self.frame_index,
             row_offset,
+            level,
         )?;
         self.frame_index += 1;
         self.frames_sent += 1;
@@ -104,6 +129,20 @@ mod tests {
         assert_eq!(&first[0..4], b"STRM");
         assert_eq!(&first[6..8], &[2, 0]);
         assert_eq!(&second[6..8], &[2, 0]);
+    }
+
+    #[test]
+    fn first_three_frames_use_bootstrap_level() {
+        let (batch, profile) = batch(10);
+        let mut writer = FrameWriter::new(7).with_levels(6, 19);
+        let levels: Vec<i32> = (0..4)
+            .map(|_| {
+                let level = writer.level_for();
+                writer.data(&batch, &profile, 0).unwrap();
+                level
+            })
+            .collect();
+        assert_eq!(levels, vec![6, 6, 6, 19]);
     }
 
     #[test]

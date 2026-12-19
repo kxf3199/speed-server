@@ -180,11 +180,8 @@ fn logical_bytes(array: &ArrayRef, len: usize) -> usize {
                 DataType::Int64 => 8,
                 _ => 4,
             };
-            let dict = array
-                .as_any()
-                .downcast_ref::<arrow::array::DictionaryArray<arrow::datatypes::Int32Type>>()
-                .expect("dictionary");
-            width * len + logical_bytes(dict.values(), dict.values().len())
+            let values = dictionary_values(array);
+            width * len + logical_bytes(&values, values.len())
         }
         _ => array
             .to_data()
@@ -213,12 +210,14 @@ fn padding_bytes(array: &ArrayRef, len: usize) -> usize {
             let used = (offsets[len] - offsets[0]).max(0) as usize;
             bitmap + pad(4 * (len + 1)) + pad(used)
         }
-        DataType::Dictionary(_, _) => {
-            let dict = array
-                .as_any()
-                .downcast_ref::<arrow::array::DictionaryArray<arrow::datatypes::Int32Type>>()
-                .expect("dictionary");
-            bitmap + pad(4 * len) + padding_bytes(dict.values(), dict.values().len())
+        DataType::Dictionary(key, _) => {
+            let values = dictionary_values(array);
+            let key_width = match **key {
+                DataType::Int8 => 1,
+                DataType::Int16 => 2,
+                _ => 4,
+            };
+            bitmap + pad(key_width * len) + padding_bytes(&values, values.len())
         }
         other => {
             let width = match other {
@@ -238,6 +237,17 @@ fn metadata_len(message: &[u8]) -> usize {
         return 0;
     }
     u32::from_le_bytes([message[4], message[5], message[6], message[7]]) as usize
+}
+
+/// 最近秩百分位。
+fn percentile(values: &[f64], p: f64) -> f64 {
+    if values.is_empty() {
+        return 0.0;
+    }
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let index = ((p / 100.0 * sorted.len() as f64).ceil() as usize).clamp(1, sorted.len()) - 1;
+    sorted[index]
 }
 
 fn codec_label(codec: CodecId) -> &'static str {
@@ -345,6 +355,7 @@ fn main() {
         for level in levels {
             let mut total = 0usize;
             let mut encode_ms = 0f64;
+            let mut frame_ms: Vec<f64> = Vec::new();
             let mut frames = 0usize;
             let mut first_frame_bytes = 0usize;
             let mut first_frame_ms = 0f64;
@@ -362,6 +373,7 @@ fn main() {
                 }
                 total += frame;
                 encode_ms += elapsed;
+                frame_ms.push(elapsed);
                 frames += 1;
                 offset += len;
             }
@@ -381,6 +393,8 @@ fn main() {
                 "bytesPerRow": total_with_schema as f64 / batch.num_rows() as f64,
                 "encodeMsTotal": encode_ms,
                 "encodeMsPerFrameMean": encode_ms / frames as f64,
+                "encodeMsP50": percentile(&frame_ms, 50.0),
+                "encodeMsP95": percentile(&frame_ms, 95.0),
                 "firstFrameBytes": first_frame_bytes,
                 "firstFrameEncodeMs": first_frame_ms,
             });
@@ -508,9 +522,12 @@ fn main() {
         let mut narrowed_columns = 0usize;
         for index in 0..physical.num_columns() {
             let data_type = physical.schema().field(index).data_type().clone();
-            let DataType::Dictionary(_, value_type) = data_type else {
+            let DataType::Dictionary(key, value_type) = data_type else {
                 continue;
             };
+            if !matches!(*key, DataType::Int32) {
+                continue;
+            }
             let dict = physical
                 .column(index)
                 .as_any()
@@ -785,16 +802,48 @@ fn main() {
     }
 }
 
-/// 把物理 batch 的所有字典列键宽降到 Int8/Int16。
+/// 取字典值数组（任意键宽）。
+fn dictionary_values(array: &ArrayRef) -> ArrayRef {
+    let key = match array.data_type() {
+        DataType::Dictionary(key, _) => (**key).clone(),
+        _ => return array.clone(),
+    };
+    match key {
+        DataType::Int8 => array
+            .as_any()
+            .downcast_ref::<arrow::array::DictionaryArray<arrow::datatypes::Int8Type>>()
+            .expect("dict i8")
+            .values()
+            .clone(),
+        DataType::Int16 => array
+            .as_any()
+            .downcast_ref::<arrow::array::DictionaryArray<arrow::datatypes::Int16Type>>()
+            .expect("dict i16")
+            .values()
+            .clone(),
+        _ => array
+            .as_any()
+            .downcast_ref::<arrow::array::DictionaryArray<arrow::datatypes::Int32Type>>()
+            .expect("dict i32")
+            .values()
+            .clone(),
+    }
+}
+
+/// 把物理 batch 的所有字典列键宽降到 Int8/Int16（仅 Int32 键需要）。
 fn narrow_dict_batch(physical: &RecordBatch) -> (RecordBatch, usize) {
     let mut columns: Vec<ArrayRef> = physical.columns().to_vec();
     let mut fields: Vec<Arc<arrow::datatypes::Field>> = physical.schema().fields().to_vec();
     let mut narrowed = 0usize;
     for index in 0..physical.num_columns() {
         let data_type = physical.schema().field(index).data_type().clone();
-        let DataType::Dictionary(_, value_type) = data_type else {
+        let DataType::Dictionary(key, value_type) = data_type else {
             continue;
         };
+        // profile v3 已按基数选窄键，Int8/Int16 无需再收。
+        if !matches!(*key, DataType::Int32) {
+            continue;
+        }
         let dict = physical
             .column(index)
             .as_any()

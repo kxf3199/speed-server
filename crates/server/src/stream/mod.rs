@@ -47,6 +47,10 @@ pub struct StreamBodyArgs {
     pub shutdown: watch::Receiver<bool>,
     /// 与 `shutdown` 配对的发送端；body 存活期间必须保持至少一个 sender。
     pub shutdown_keepalive: watch::Sender<bool>,
+    /// `(bootstrap, steady)` Zstd 级别；回退 L6 时两者相同。
+    pub zstd_levels: (i32, i32),
+    /// 并发流许可；body 结束或客户端断开时释放。
+    pub stream_permit: Option<tokio::sync::OwnedSemaphorePermit>,
 }
 
 /// 构造 `/stream` 的 chunked 响应体。
@@ -60,7 +64,10 @@ pub fn stream_body(args: StreamBodyArgs) -> Body {
         heartbeat_interval,
         shutdown,
         shutdown_keepalive,
+        zstd_levels,
+        stream_permit,
     } = args;
+    let _permit = stream_permit;
     let dataset = source.key().to_string();
     let rows_total = source.row_count();
     let frames_sent = Arc::new(AtomicU64::new(0));
@@ -78,6 +85,7 @@ pub fn stream_body(args: StreamBodyArgs) -> Body {
         Arc::clone(&frames_sent),
         shutdown.clone(),
         tx,
+        zstd_levels,
     );
 
     let mut shutdown = shutdown;
@@ -158,10 +166,11 @@ fn spawn_producer(
     frames_sent: Arc<AtomicU64>,
     shutdown: watch::Receiver<bool>,
     tx: mpsc::Sender<ProducerMessage>,
+    levels: (i32, i32),
 ) {
     let dataset = source.key().to_string();
     tokio::task::spawn_blocking(move || {
-        let mut writer = FrameWriter::new(schema_hash);
+        let mut writer = FrameWriter::new(schema_hash).with_levels(levels.0, levels.1);
         let rows_total = source.row_count();
 
         for span in plan.plan_from(from, rows_total) {
