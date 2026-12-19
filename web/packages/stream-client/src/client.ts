@@ -1,16 +1,17 @@
 /**
- * 流客户端（契约 §4.1–§4.5，staging）。
+ * 流客户端（契约 §4.1–§4.5，staging；重试口径按 ADR v1.4）。
  *
  * - `/stream` 单请求 chunked；主线程只解帧头/前缀，解码交给 Worker；
- * - 5 s 首帧超时不算重试，直接降级 `/frames`；
- * - 每帧 1 次、整表 3 次重试预算，仅连接失败 / 5xx / 截断 / CRC / 解压失败；
- * - 不做流内重试：重试统一从最后完整帧的下一行走 `/frames`；
- * - abort 不触发重试、不计预算。
- *
- * JSON v1 兜底不在首期 SDK 范围（见 README「未完成边界」）。
+ * - 流式连接不重开：流内可重试错误关闭连接，从最后完整帧的
+ *   `row_offset + row_count` 切到 `/frames`，整个会话只切一次（不计预算）；
+ * - `/frames` 每帧最多 1 次重试（共 2 次尝试），仅限可重试错误；
+ * - 整表会话共享 3 次重试预算；耗尽后进入 JSON 降级状态并发信号
+ *   （服务端 `/api/v1` 尚未接线，这里只做状态与信号，不请求任何端点）；
+ * - 5 s 首帧超时直接走分页，流→分页切换、abort、超时都不计预算；
+ * - 非可重试：4xx、SCHEMA_VERSION_UNSUPPORTED、SCHEMA_HASH_MISMATCH、PROTOCOL_*。
  */
 
-import type { ColumnView, FrameWireHeader } from '@speedteam/protocol-ts';
+import { makeFrameKey, type ColumnView, type FrameWireHeader } from '@speedteam/protocol-ts';
 import type {
   DecoderHandlers,
   FrameDecodedEvent as WorkerFrameDecoded,
@@ -24,12 +25,32 @@ import { fetchFramesPage, type FramesPage } from './frames.ts';
 import { schemaFromReady, getSchemaCache, type CachedSchema, type SchemaCache } from './schema.ts';
 
 export const STREAM_ACCEPT = 'application/vnd.speedteam.arrow-stream;v=1';
+const FRAME_ROWS = 2_000;
 
 export interface RetryConfig {
+  /** 单帧最多重试次数，默认 1（共 2 次尝试）。 */
   perFrame?: number;
+  /** 整表会话共享重试预算，默认 3。 */
   total?: number;
   backoffMs?: number;
   jitter?: boolean;
+}
+
+/** 会话重试状态快照（替换旧的单个 retried 标志）。 */
+export interface RetryState {
+  /** frameKey → 已重试次数。 */
+  frameAttempts: Record<string, number>;
+  /** 整表已消耗的重试次数。 */
+  globalRetries: number;
+  /** 整表预算上限。 */
+  total: number;
+  exhausted: boolean;
+}
+
+export interface DegradeSignal {
+  reason: 'retry_budget_exhausted';
+  state: RetryState;
+  lastError: SdkError;
 }
 
 export interface ClientConfig {
@@ -39,6 +60,8 @@ export interface ClientConfig {
   retry?: RetryConfig;
   window?: { before?: number; after?: number };
   decoder?: { worker?: boolean; workerUrl?: string };
+  /** 预算耗尽、进入 JSON 降级时触发（仅状态与信号，不发请求）。 */
+  onDegrade?: (signal: DegradeSignal) => void;
 }
 
 export interface OpenOptions {
@@ -71,6 +94,11 @@ export interface FrameResult {
 export interface StreamSession {
   readonly schema: CachedSchema;
   readonly mode: 'stream' | 'paged' | 'json';
+  /** 当前重试状态（frameAttempts + globalRetries）。 */
+  readonly retryState: RetryState;
+  /** 是否已进入 JSON 降级状态。 */
+  readonly degraded: boolean;
+  readonly degradeSignal: DegradeSignal | null;
   next(): Promise<FrameResult | null>;
   frames(): AsyncIterable<DecodedFrame>;
   abort(reason?: string): void;
@@ -89,12 +117,14 @@ interface ResolvedConfig {
   retry: Required<RetryConfig>;
   window: { before: number; after: number };
   decoder: { worker?: boolean; workerUrl?: string };
+  onDegrade?: (signal: DegradeSignal) => void;
 }
 
-/** 帧级重试预算：每帧 1 次、整表 3 次共享（契约 §3.3）。 */
+/** 帧级重试预算：每帧 1 次、整表 3 次共享（ADR v1.4）。 */
 export class RetryBudget {
   readonly perFrame: number;
   readonly total: number;
+  private readonly attempts = new Map<string, number>();
   private used = 0;
 
   constructor(perFrame: number, total: number) {
@@ -102,16 +132,44 @@ export class RetryBudget {
     this.total = total;
   }
 
+  get globalRetries(): number {
+    return this.used;
+  }
+
   get remaining(): number {
     return Math.max(0, this.total - this.used);
   }
 
-  trySpend(): boolean {
-    if (this.used >= this.total) {
+  get exhausted(): boolean {
+    return this.used >= this.total;
+  }
+
+  attemptsFor(frameKey: string): number {
+    return this.attempts.get(frameKey) ?? 0;
+  }
+
+  /** 该帧是否还能重试（帧额度与整表预算都满足）。 */
+  canRetry(frameKey: string): boolean {
+    return !this.exhausted && this.attemptsFor(frameKey) < this.perFrame;
+  }
+
+  /** 记一次重试；不满足条件时不计数并返回 false。 */
+  recordRetry(frameKey: string): boolean {
+    if (!this.canRetry(frameKey)) {
       return false;
     }
+    this.attempts.set(frameKey, this.attemptsFor(frameKey) + 1);
     this.used += 1;
     return true;
+  }
+
+  snapshot(): RetryState {
+    return {
+      frameAttempts: Object.fromEntries(this.attempts),
+      globalRetries: this.used,
+      total: this.total,
+      exhausted: this.exhausted,
+    };
   }
 }
 
@@ -152,6 +210,17 @@ class TimeoutMarker extends Error {
     super(`first frame timeout after ${timeoutMs} ms`);
     this.name = 'TimeoutMarker';
     this.timeoutMs = timeoutMs;
+  }
+}
+
+/** 内部信号：整表预算耗尽，需进入 JSON 降级。 */
+class BudgetExhausted extends Error {
+  readonly cause: SdkError;
+
+  constructor(cause: SdkError) {
+    super('retry budget exhausted');
+    this.name = 'BudgetExhausted';
+    this.cause = cause;
   }
 }
 
@@ -196,6 +265,7 @@ function resolveConfig(config: Partial<ClientConfig> | undefined): ResolvedConfi
     retry,
     window: { before: config?.window?.before ?? 3, after: config?.window?.after ?? 3 },
     decoder: config?.decoder ?? {},
+    onDegrade: config?.onDegrade,
   };
 }
 
@@ -214,17 +284,23 @@ class StreamSessionImpl implements StreamSession {
   private waiters: Array<{ resolve: (value: FrameResult | null) => void; reject: (error: SdkError) => void }> = [];
   private drainWaiters: Array<() => void> = [];
   private headersByKey = new Map<string, FrameWireHeader>();
+  private inFlight: Array<{ key: string; rowOffset: number; rowCount: number }> = [];
   private pendingDecodes = 0;
   private pageSettled: Deferred<void> | null = null;
   private finishRequested = false;
   private finished = false;
   private aborted = false;
-  private opened = false;
+  private opening = false;
   private failure: SdkError | null = null;
   private ready: Deferred<void> | null = null;
   /** 最后一个已解码帧的结束行，中断后从这里走 /frames。 */
   private lastDecodedRow = 0;
-  private degrading = false;
+  /** 整个会话是否已做过流→分页切换（只切一次）。 */
+  private switched = false;
+  private sawEnd = false;
+  /** 最近一次解码失败对应的 frameKey（用于按帧计重试）。 */
+  private failedFrameKey: string | null = null;
+  private degradeSignalValue: DegradeSignal | null = null;
   private readonly startOffset: number;
 
   constructor(config: ResolvedConfig, dataset: string, options: OpenOptions, decoder: ArrowDecoder) {
@@ -250,6 +326,18 @@ class StreamSessionImpl implements StreamSession {
     return this.modeValue;
   }
 
+  get retryState(): RetryState {
+    return this.budget.snapshot();
+  }
+
+  get degraded(): boolean {
+    return this.modeValue === 'json';
+  }
+
+  get degradeSignal(): DegradeSignal | null {
+    return this.degradeSignalValue;
+  }
+
   async open(options: OpenOptions): Promise<void> {
     if (this.aborted) {
       throw new SdkError('SCS-NET-006', 'session aborted');
@@ -257,45 +345,39 @@ class StreamSessionImpl implements StreamSession {
     const mode = options.mode ?? 'auto';
     if (mode === 'paged') {
       await this.startPaged(this.startOffset);
-      this.opened = true;
       return;
     }
 
-    const attempts = this.config.retry.perFrame + 1;
-    let lastError: SdkError | null = null;
-    for (let attempt = 0; attempt < attempts; attempt += 1) {
-      try {
-        await withTimeout(this.startStream(this.startOffset), this.config.firstFrameTimeoutMs);
-        this.opened = true;
-        return;
-      } catch (error) {
-        if (error instanceof TimeoutMarker) {
-          this.abortStream();
-          lastError = new SdkError('SCS-NET-004', error.message);
-          break;
-        }
+    this.opening = true;
+    try {
+      await withTimeout(this.startStream(this.startOffset), this.config.firstFrameTimeoutMs);
+      return;
+    } catch (error) {
+      if (this.aborted) {
+        throw new SdkError('SCS-NET-006', 'session aborted');
+      }
+      if (error instanceof TimeoutMarker) {
+        // 首帧超时：直接走分页，不计重试预算。
+        this.abortStream();
+      } else {
         const sdkError = toSdkError(error);
-        lastError = sdkError;
         if (sdkError.code === 'SCS-NET-006') {
           throw sdkError;
         }
-        if (!this.shouldRetry(sdkError) || attempt + 1 >= attempts || !this.budget.trySpend()) {
-          break;
+        if (!this.shouldRetry(sdkError)) {
+          throw sdkError;
         }
-        await sleep(this.backoff(attempt + 1));
+        this.abortStream();
       }
-    }
-
-    const canPaged = this.canFallbackPaged();
-    if (canPaged) {
-      await this.startPaged(this.startOffset);
-      this.opened = true;
+      if (!this.canFallbackPaged()) {
+        throw new SdkError('SCS-FALLBACK-004', 'streaming disabled and fallback is none');
+      }
+      // 流→分页切换不计预算；已解出的帧不重复拉取。
+      await this.startPaged(Math.max(this.startOffset, this.lastDecodedRow));
       return;
+    } finally {
+      this.opening = false;
     }
-    if (lastError?.code === 'SCS-NET-004' && this.config.fallback === 'none') {
-      throw new SdkError('SCS-FALLBACK-004', 'streaming disabled and fallback is none');
-    }
-    throw lastError ?? new SdkError('SCS-FALLBACK-003', 'open failed');
   }
 
   async next(): Promise<FrameResult | null> {
@@ -350,11 +432,13 @@ class StreamSessionImpl implements StreamSession {
     this.decoder.reset();
     this.queue = [];
     this.headersByKey.clear();
+    this.inFlight = [];
     this.pendingDecodes = 0;
+    this.failedFrameKey = null;
     this.failure = null;
     this.finished = false;
     this.finishRequested = false;
-    this.degrading = false;
+    this.switched = true;
     const from = Math.max(0, options.fromRow ?? this.lastDecodedRow);
     this.modeValue = 'paged';
     await this.startPaged(from);
@@ -389,6 +473,7 @@ class StreamSessionImpl implements StreamSession {
       },
       onFrameDecoded: (event: WorkerFrameDecoded) => {
         this.pendingDecodes = Math.max(0, this.pendingDecodes - 1);
+        this.removeInFlight(event.frameKey, event.rowOffset, event.rowCount);
         this.lastDecodedRow = Math.max(
           this.lastDecodedRow,
           event.rowOffset + event.rowCount,
@@ -412,20 +497,35 @@ class StreamSessionImpl implements StreamSession {
         this.maybeFinish();
       },
       onServerError: (event) => {
-        this.fail(fromWireCode(event.code, event.message));
+        const error = fromWireCode(event.code, event.message);
+        if (this.pageSettled !== null) {
+          this.pageSettled.reject(error);
+          this.pageSettled = null;
+          return;
+        }
+        this.fail(error);
       },
       onEnd: (event) => {
         if (event.reason === 'error') {
           this.fail(new SdkError('SCS-FALLBACK-002', 'stream ended with reason=error'));
           return;
         }
+        if (this.failedFrameKey !== null) {
+          // 同一响应内已有帧失败：END 不作为成功完成信号，交给重试/降级逻辑。
+          return;
+        }
         this.requestFinish();
       },
       onError: (event) => {
         this.pendingDecodes = Math.max(0, this.pendingDecodes - 1);
+        const pending = this.takeInFlight(event.frameKey, undefined);
+        this.failedFrameKey = pending?.key ?? event.frameKey ?? null;
         const error = fromWireCode(event.code, event.message);
-        this.pageSettled?.reject(error);
-        this.pageSettled = null;
+        if (this.pageSettled !== null) {
+          this.pageSettled.reject(error);
+          this.pageSettled = null;
+          return;
+        }
         this.fail(error);
       },
     };
@@ -445,6 +545,34 @@ class StreamSessionImpl implements StreamSession {
       columns,
       schemaHash,
     };
+  }
+
+  private removeInFlight(frameKey: string, rowOffset: number, rowCount: number): void {
+    const index = this.inFlight.findIndex(
+      (item) => item.key === frameKey || (item.rowOffset === rowOffset && item.rowCount === rowCount),
+    );
+    if (index >= 0) {
+      this.inFlight.splice(index, 1);
+    }
+  }
+
+  private takeInFlight(
+    frameKey: string | undefined,
+    rowOffset: number | undefined,
+  ): { key: string; rowOffset: number; rowCount: number } | null {
+    if (frameKey !== undefined) {
+      const index = this.inFlight.findIndex((item) => item.key === frameKey);
+      if (index >= 0) {
+        return this.inFlight.splice(index, 1)[0] ?? null;
+      }
+    }
+    if (rowOffset !== undefined) {
+      const index = this.inFlight.findIndex((item) => item.rowOffset === rowOffset);
+      if (index >= 0) {
+        return this.inFlight.splice(index, 1)[0] ?? null;
+      }
+    }
+    return this.inFlight.shift() ?? null;
   }
 
   private enqueue(result: FrameResult): void {
@@ -492,6 +620,7 @@ class StreamSessionImpl implements StreamSession {
       throw new SdkError('SCS-NET-006', 'session aborted');
     }
     this.modeValue = 'stream';
+    this.sawEnd = false;
     this.ready = new Deferred<void>();
     this.ready.promise.catch(() => undefined);
     void this.runStream(from);
@@ -545,7 +674,12 @@ class StreamSessionImpl implements StreamSession {
         const { done, value } = await reader.read();
         if (done) {
           if (this.controller === controller && !controller.signal.aborted) {
-            this.requestFinish();
+            if (this.sawEnd) {
+              this.requestFinish();
+            } else {
+              // 截断：没有 END 帧即视为可重试的流中断。
+              this.fail(new SdkError('SCS-FRAME-004', 'stream closed before END frame'));
+            }
           }
           return;
         }
@@ -575,6 +709,14 @@ class StreamSessionImpl implements StreamSession {
         `${frame.header.rowOffset}:${frame.header.rowCount}`,
         frame.header,
       );
+      this.inFlight.push({
+        key: makeFrameKey(frame.prefix.schemaHash, frame.header.rowOffset, frame.header.rowCount),
+        rowOffset: frame.header.rowOffset,
+        rowCount: frame.header.rowCount,
+      });
+    }
+    if (frame.header.frameType === 5) {
+      this.sawEnd = true;
     }
     this.decoder.push(frame);
   }
@@ -597,6 +739,7 @@ class StreamSessionImpl implements StreamSession {
         if (this.aborted) {
           return;
         }
+        this.failedFrameKey = null;
         const page = await this.fetchWithRetry(offset);
         if (page.dataFrames === 0) {
           this.requestFinish();
@@ -606,29 +749,60 @@ class StreamSessionImpl implements StreamSession {
         await this.waitForWindow();
       }
     } catch (error) {
+      if (this.aborted) {
+        return;
+      }
+      if (error instanceof BudgetExhausted) {
+        this.enterJsonFallback(error.cause);
+        return;
+      }
       this.failFallback(toSdkError(error));
     }
   }
 
   private async fetchWithRetry(offset: number): Promise<FramesPage> {
-    let attempt = 0;
     for (;;) {
       try {
         return await this.fetchPageAndDecode(offset);
       } catch (error) {
         const sdkError = toSdkError(error);
-        if (
-          this.shouldRetry(sdkError) &&
-          attempt < this.config.retry.perFrame &&
-          this.budget.trySpend()
-        ) {
-          attempt += 1;
+        if (this.aborted || sdkError.code === 'SCS-NET-006') {
+          throw sdkError;
+        }
+        if (!this.shouldRetry(sdkError)) {
+          throw sdkError;
+        }
+        const frameKey = this.failedFrameKey ?? this.pendingFrameKey(offset);
+        if (this.budget.canRetry(frameKey)) {
+          const attempt = this.budget.attemptsFor(frameKey) + 1;
+          this.budget.recordRetry(frameKey);
+          this.failedFrameKey = null;
           await sleep(this.backoff(attempt));
+          if (this.aborted) {
+            throw new SdkError('SCS-NET-006', 'aborted');
+          }
           continue;
         }
+        if (this.budget.exhausted) {
+          throw new BudgetExhausted(sdkError);
+        }
+        // 单帧额度用完但整表预算未尽：按分页失败终止。
         throw sdkError;
       }
     }
+  }
+
+  private pendingFrameKey(offset: number): string {
+    const hash = this.schemaValue?.schemaHash ?? '';
+    let prefix = 0n;
+    if (hash !== '') {
+      try {
+        prefix = BigInt(`0x${hash}`);
+      } catch {
+        prefix = 0n;
+      }
+    }
+    return makeFrameKey(prefix, offset, 0);
   }
 
   /** 拉一页并把 DATA 帧解码完成后再返回；解码错误会拒绝，供帧级重试。 */
@@ -637,7 +811,7 @@ class StreamSessionImpl implements StreamSession {
       baseUrl: this.config.baseUrl,
       dataset: this.dataset,
       offset,
-      frameRows: 2_000,
+      frameRows: FRAME_ROWS,
       cachedSchemaHash: this.schemaValue?.schemaHash ?? null,
     });
     if (page.dataFrames === 0) {
@@ -677,6 +851,9 @@ class StreamSessionImpl implements StreamSession {
       return false;
     }
     const status = error.context.httpStatus;
+    if (status !== undefined && status >= 400 && status < 500) {
+      return false;
+    }
     return status === undefined || status >= 500;
   }
 
@@ -696,12 +873,18 @@ class StreamSessionImpl implements StreamSession {
     if (this.aborted || this.finished || error.code === 'SCS-NET-006') {
       return;
     }
-    if (this.opened && this.modeValue === 'stream' && this.shouldRetry(error) && this.budget.trySpend()) {
-      this.degrade();
+    if (this.opening && this.ready !== null && !this.ready.settled) {
+      // 打开阶段尚未拿到首帧：交给 open() 决定（超时/可重试 → 分页，其余 → 终止）。
+      this.ready.reject(error);
       return;
     }
-    if (this.opened && this.modeValue === 'stream' && this.canFallbackPaged()) {
-      this.degrade();
+    if (
+      this.modeValue === 'stream' &&
+      this.shouldRetry(error) &&
+      this.canFallbackPaged() &&
+      !this.switched
+    ) {
+      this.switchToPaged(this.lastDecodedRow);
       return;
     }
     this.terminal(error);
@@ -718,15 +901,43 @@ class StreamSessionImpl implements StreamSession {
     this.terminal(new SdkError(code, error.message, error.context, error));
   }
 
-  private degrade(): void {
-    if (this.degrading || this.aborted) {
+  /** 流内可重试错误：关闭连接，从最后完整帧下一行切到 /frames，只切一次。 */
+  private switchToPaged(from: number): void {
+    if (this.switched || this.aborted || this.modeValue === 'json') {
       return;
     }
-    this.degrading = true;
+    this.switched = true;
     this.abortStream();
-    this.finished = false;
+    this.inFlight = [];
+    this.failedFrameKey = null;
+    this.pendingDecodes = 0;
     this.finishRequested = false;
-    void this.runPaged(this.lastDecodedRow);
+    this.finished = false;
+    this.modeValue = 'paged';
+    this.ready = new Deferred<void>();
+    this.ready.promise.catch(() => undefined);
+    void this.runPaged(Math.max(0, from));
+  }
+
+  /** 预算耗尽：进入 JSON 降级状态并发出信号，不请求 /api/v1。 */
+  private enterJsonFallback(error: SdkError): void {
+    if (this.aborted || this.modeValue === 'json') {
+      return;
+    }
+    this.modeValue = 'json';
+    this.abortStream();
+    this.finished = true;
+    this.finishRequested = true;
+    this.degradeSignalValue = {
+      reason: 'retry_budget_exhausted',
+      state: this.budget.snapshot(),
+      lastError: error,
+    };
+    this.config.onDegrade?.(this.degradeSignalValue);
+    this.ready?.resolve();
+    for (const waiter of this.waiters.splice(0)) {
+      waiter.resolve(null);
+    }
   }
 
   private terminal(error: SdkError): void {

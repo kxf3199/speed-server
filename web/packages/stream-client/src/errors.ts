@@ -38,7 +38,7 @@ export const ERROR_CATALOG = {
   'SCS-NET-002': { layer: 'network', retryable: true, userMessage: '服务暂时不可用，请稍后重试', recovery: 'retry' },
   'SCS-NET-003': { layer: 'network', retryable: false, userMessage: '服务返回格式异常，已切换备用通道', recovery: 'degrade' },
   'SCS-NET-004': { layer: 'network', retryable: false, userMessage: '加载超时，已切换分页模式', recovery: 'degrade' },
-  'SCS-NET-005': { layer: 'network', retryable: false, userMessage: '连接中断，正在恢复', recovery: 'degrade' },
+  'SCS-NET-005': { layer: 'network', retryable: true, userMessage: '连接中断，正在恢复', recovery: 'degrade' },
   'SCS-NET-006': { layer: 'network', retryable: false, userMessage: '已取消加载', recovery: 'none' },
   'SCS-FALLBACK-001': { layer: 'fallback', retryable: false, userMessage: '当前浏览器不支持流式加载，已切换兼容模式', recovery: 'degrade' },
   'SCS-FALLBACK-002': { layer: 'fallback', retryable: false, userMessage: '分页加载失败，请重试', recovery: 'none' },
@@ -103,7 +103,14 @@ const WIRE_TO_SDK: Record<WireErrorCode, SdkErrorCode> = {
 
 export function fromWireCode(code: string, detail: string, context: SdkErrorContext = {}): SdkError {
   const mapped = (WIRE_TO_SDK as Record<string, SdkErrorCode | undefined>)[code];
-  return new SdkError(mapped ?? 'SCS-FALLBACK-003', `${code}: ${detail}`, context);
+  if (mapped !== undefined) {
+    return new SdkError(mapped, `${code}: ${detail}`, context);
+  }
+  // 未知 HTTP 状态：统一按服务不可用处理；4xx 由客户端按 status 判为不可重试。
+  if (code.startsWith('HTTP_')) {
+    return new SdkError('SCS-NET-002', `${code}: ${detail}`, context);
+  }
+  return new SdkError('SCS-FALLBACK-003', `${code}: ${detail}`, context);
 }
 
 /** 未知异常统一映射为 SCS-FALLBACK-003，保留 cause。 */

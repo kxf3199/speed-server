@@ -9,9 +9,11 @@ export { createStreamClient, RetryBudget, STREAM_ACCEPT } from './client.ts';
 export type {
   ClientConfig,
   DecodedFrame,
+  DegradeSignal,
   FrameResult,
   OpenOptions,
   RetryConfig,
+  RetryState,
   StreamClient,
   StreamSession,
 } from './client.ts';
