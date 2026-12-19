@@ -46,13 +46,13 @@ pub fn validate_frame_rows(raw: Option<usize>) -> Result<usize, ErrorCode> {
     FramePlanner::new(rows)
         .map(|planner| planner.frame_rows())
         .map_err(|error| match error {
-            PlannerError::FrameRowsOutOfRange(_) => ErrorCode::InvalidRequest,
+            PlannerError::FrameRowsOutOfRange(_) => ErrorCode::InvalidQuery,
         })
 }
 
 /// `/frames` 的 `offset` 为必填。
 pub fn validate_offset(raw: Option<u64>) -> Result<u64, ErrorCode> {
-    raw.ok_or(ErrorCode::InvalidRequest)
+    raw.ok_or(ErrorCode::InvalidQuery)
 }
 
 /// HTTP 通道错误码 → 状态码；非 HTTP 通道不应出现在响应状态行。
@@ -88,31 +88,29 @@ mod tests {
         assert_eq!(validate_frame_rows(Some(4_000)).unwrap(), 4_000);
         assert_eq!(
             validate_frame_rows(Some(499)).unwrap_err(),
-            ErrorCode::InvalidRequest
+            ErrorCode::InvalidQuery
         );
         assert_eq!(
             validate_frame_rows(Some(4_001)).unwrap_err(),
-            ErrorCode::InvalidRequest
+            ErrorCode::InvalidQuery
         );
     }
 
     #[test]
     fn offset_is_required() {
         assert_eq!(validate_offset(Some(0)).unwrap(), 0);
-        assert_eq!(
-            validate_offset(None).unwrap_err(),
-            ErrorCode::InvalidRequest
-        );
+        assert_eq!(validate_offset(None).unwrap_err(), ErrorCode::InvalidQuery);
     }
 
     #[test]
     fn http_status_only_covers_pre_stream_codes() {
-        assert_eq!(http_status(ErrorCode::InvalidRequest), Some(400));
+        assert_eq!(http_status(ErrorCode::InvalidQuery), Some(400));
         assert_eq!(http_status(ErrorCode::DatasetNotFound), Some(404));
-        assert_eq!(http_status(ErrorCode::StreamConflict), Some(409));
-        assert_eq!(http_status(ErrorCode::StreamDisabled), Some(503));
-        assert_eq!(http_status(ErrorCode::InternalError), None);
-        assert_eq!(http_status(ErrorCode::CrcMismatch), None);
+        assert_eq!(http_status(ErrorCode::SchemaVersionUnsupported), Some(409));
+        assert_eq!(http_status(ErrorCode::DatasetUnavailable), Some(503));
+        assert_eq!(http_status(ErrorCode::InternalError), Some(500));
+        assert_eq!(http_status(ErrorCode::ChecksumMismatch), None);
+        assert_eq!(http_status(ErrorCode::DatasetReadError), None);
     }
 
     #[test]

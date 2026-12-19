@@ -1,52 +1,164 @@
-//! codec 声明（不包含具体列级编码实现）。
-//!
-//! 定稿口径：codec 只声明在 Arrow `Field.custom_metadata["speedteam.codec"]`，
-//! 逻辑类型按物理承载推导（dictionary → value type；rle → Struct 的 values 子列类型），
-//! 不额外存类型字符串。
+//! codec 声明、统计与 profile 结构（ADR-0001 v1.3.1 §3.5）。
 
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+pub mod delta;
+pub mod dictionary;
+pub mod plain;
+pub mod profile;
 
-/// codec profile 版本；规则或承载表任一变更都必须 +1。
-pub const CODEC_PROFILE_VERSION: u16 = 1;
+use arrow::array::ArrayRef;
+use arrow::datatypes::DataType;
 
-/// codec 标识；线上以 `speedteam.codec` 元数据字符串出现。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
+use crate::frame::ProtocolError;
+
+pub use delta::DeltaCodec;
+pub use dictionary::DictionaryCodec;
+pub use plain::PlainCodec;
+pub use profile::{
+    build_frame_batch, decode_data_payload, encode_data_payload, plan_profile, ProfileConfig,
+};
+
+/// codec profile 版本；规则或承载任一变更都必须 +1。
+pub const CODEC_PROFILE_VERSION: u16 = 2;
+
+/// codec 标识；线上元数据字符串与数值联合同时存在。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
 pub enum CodecId {
-    Dictionary,
-    Delta,
-    Rle,
-    Plain,
+    Plain = 1,
+    Dictionary = 2,
+    Delta = 3,
+    /// 保留值：v1/v2 均不使用，遇到即判不支持。
+    Rle = 4,
 }
 
 impl CodecId {
     pub const ALL: [CodecId; 4] = [
+        CodecId::Plain,
         CodecId::Dictionary,
         CodecId::Delta,
         CodecId::Rle,
-        CodecId::Plain,
     ];
 
-    /// 写入 `Field.custom_metadata` 的字符串值。
-    pub const fn as_metadata_value(self) -> &'static str {
-        match self {
-            Self::Dictionary => "dictionary",
-            Self::Delta => "delta",
-            Self::Rle => "rle",
-            Self::Plain => "plain",
-        }
+    pub const fn as_u8(self) -> u8 {
+        self as u8
     }
 
-    pub fn from_metadata_value(value: &str) -> Option<Self> {
-        match value {
-            "dictionary" => Some(Self::Dictionary),
-            "delta" => Some(Self::Delta),
-            "rle" => Some(Self::Rle),
-            "plain" => Some(Self::Plain),
+    pub const fn from_u8(raw: u8) -> Option<Self> {
+        match raw {
+            1 => Some(Self::Plain),
+            2 => Some(Self::Dictionary),
+            3 => Some(Self::Delta),
+            4 => Some(Self::Rle),
             _ => None,
         }
     }
+
+    /// 写入 `Field.custom_metadata["speedteam.codec"]` 的字符串。
+    pub const fn as_metadata(self) -> &'static str {
+        match self {
+            Self::Plain => "plain",
+            Self::Dictionary => "dictionary",
+            Self::Delta => "delta",
+            Self::Rle => "rle",
+        }
+    }
+
+    /// 解析元数据字符串；未知值与 `rle` 都判 `CODEC_PROFILE_UNSUPPORTED` 语义的错误。
+    pub fn from_metadata(value: &str) -> Result<Self, ProtocolError> {
+        match value {
+            "plain" => Ok(Self::Plain),
+            "dictionary" => Ok(Self::Dictionary),
+            "delta" => Ok(Self::Delta),
+            "rle" => Err(ProtocolError::UnsupportedCodec {
+                column: String::new(),
+                value: "rle".to_string(),
+            }),
+            other => Err(ProtocolError::UnsupportedCodec {
+                column: String::new(),
+                value: other.to_string(),
+            }),
+        }
+    }
+}
+
+/// 单列统计（全部只统计非空值）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColumnStats {
+    pub sample_rows: u32,
+    pub non_null_rows: u32,
+    pub ndv_ratio: f64,
+    /// 相邻非空对同向占比取较大者；null 断邻。
+    pub monotonic_ratio: f64,
+    /// 仅展示，不参与 v2 决策。
+    pub run_ratio: f64,
+}
+
+impl ColumnStats {
+    pub const ZERO: Self = Self {
+        sample_rows: 0,
+        non_null_rows: 0,
+        ndv_ratio: 0.0,
+        monotonic_ratio: 0.0,
+        run_ratio: 0.0,
+    };
+}
+
+/// 单列 codec 决策。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CodecDecision {
+    pub codec: CodecId,
+    pub rule: crate::stats::RuleId,
+    pub stats: ColumnStats,
+}
+
+/// 一次会话的 codec profile。
+#[derive(Debug, Clone, PartialEq)]
+pub struct CodecProfile {
+    pub version: u16,
+    pub decisions: Vec<CodecDecision>,
+}
+
+impl CodecProfile {
+    pub fn new(decisions: Vec<CodecDecision>) -> Self {
+        Self {
+            version: CODEC_PROFILE_VERSION,
+            decisions,
+        }
+    }
+
+    pub fn decision(&self, column_index: usize) -> Result<&CodecDecision, ProtocolError> {
+        self.decisions.get(column_index).ok_or_else(|| {
+            ProtocolError::Body(format!("missing codec decision for column {column_index}"))
+        })
+    }
+
+    pub fn codecs(&self) -> impl Iterator<Item = CodecId> + '_ {
+        self.decisions.iter().map(|decision| decision.codec)
+    }
+}
+
+/// 编码期临时上下文（当前只需列序号与行数）。
+#[derive(Debug, Default)]
+pub struct EncodeScratch {
+    pub column_index: usize,
+    pub rows: usize,
+}
+
+/// 单列编码结果（物理承载）。
+#[derive(Debug, Clone)]
+pub struct EncodedColumn {
+    pub array: ArrayRef,
+}
+
+/// 列 codec 抽象；帧级组装仍由 `profile::build_frame_batch` 负责。
+pub trait ColumnCodec: Send + Sync {
+    fn id(&self) -> CodecId;
+    fn can_encode(&self, data_type: &DataType) -> bool;
+    fn encode(
+        &self,
+        array: &ArrayRef,
+        scratch: &mut EncodeScratch,
+    ) -> Result<EncodedColumn, ProtocolError>;
 }
 
 #[cfg(test)]
@@ -54,25 +166,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn metadata_values_are_stable() {
-        assert_eq!(CodecId::Dictionary.as_metadata_value(), "dictionary");
-        assert_eq!(CodecId::Delta.as_metadata_value(), "delta");
-        assert_eq!(CodecId::Rle.as_metadata_value(), "rle");
-        assert_eq!(CodecId::Plain.as_metadata_value(), "plain");
+    fn codec_ids_match_contract() {
+        assert_eq!(CodecId::Plain.as_u8(), 1);
+        assert_eq!(CodecId::Dictionary.as_u8(), 2);
+        assert_eq!(CodecId::Delta.as_u8(), 3);
+        assert_eq!(CodecId::Rle.as_u8(), 4);
         for codec in CodecId::ALL {
-            assert_eq!(
-                CodecId::from_metadata_value(codec.as_metadata_value()),
-                Some(codec)
-            );
+            assert_eq!(CodecId::from_u8(codec.as_u8()), Some(codec));
         }
-        assert_eq!(CodecId::from_metadata_value("bogus"), None);
+        assert_eq!(CodecId::from_u8(0), None);
+        assert_eq!(CodecId::from_u8(5), None);
     }
 
     #[test]
-    fn serializes_as_metadata_value() {
-        assert_eq!(
-            serde_json::to_string(&CodecId::Dictionary).unwrap(),
-            "\"dictionary\""
-        );
+    fn metadata_strings_roundtrip_and_rle_is_rejected() {
+        assert_eq!(CodecId::Plain.as_metadata(), "plain");
+        assert_eq!(CodecId::Dictionary.as_metadata(), "dictionary");
+        assert_eq!(CodecId::Delta.as_metadata(), "delta");
+        assert_eq!(CodecId::Rle.as_metadata(), "rle");
+        assert_eq!(CodecId::from_metadata("delta").unwrap(), CodecId::Delta);
+        for value in ["rle", "bz2", ""] {
+            assert!(matches!(
+                CodecId::from_metadata(value),
+                Err(ProtocolError::UnsupportedCodec { .. })
+            ));
+        }
     }
 }

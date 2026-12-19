@@ -1,10 +1,7 @@
-# Speedteam 表格流式浏览工程骨架
+# Speedteam 表格流式浏览工程
 
-ADR-0001 的 Rust + pnpm 落地基线。本仓库只实现 **不依赖 ADR v1.1 未定稿部分** 的基础骨架：
-帧头与帧边界、静态信封类型与 TS 生成链路、只读 Parquet 数据访问、会话级固定分帧、
-健康检查与部署配置。
-
-> 口径以架构师确认的 v1.1 定稿摘要为准，优先于仓库内 ADR 现状文档。
+ADR-0001 v1.3.1（已冻结）的 Rust + pnpm 落地。当前完成 **M1：协议冻结与骨架**，
+M2/M3 的流式服务与前端解码仍待实现。
 
 ## 目录
 
@@ -14,126 +11,113 @@ speedteam/
 ├── rust-toolchain.toml             # 固定 1.100.1 + rustfmt + clippy
 ├── package.json / pnpm-workspace.yaml
 ├── crates/
-│   ├── protocol/                   # 协议真源：帧头、错误码、codec 声明、TS 生成
-│   ├── dataset/                    # ParquetSource / DatasetRegistry / FramePlanner
+│   ├── protocol/                   # 协议真源：帧、载荷、SCHEMA、codec、错误码、TS 生成
+│   ├── dataset/                    # ParquetSource / DatasetRegistry / FramePlanner（M2 待改）
 │   ├── server/                     # /healthz、/readyz 与开流前校验骨架
 │   └── bench/                      # 帧层微基准骨架
-├── web/packages/protocol-ts/       # 生成的 TS 类型 + 手写帧头解析
+├── web/packages/protocol-ts/       # 生成类型 + 手写 wire/view 类型 + 常量一致性测试
 ├── scripts/                        # gen-protocol.sh、netem.sh
 ├── deploy/                         # Nginx / systemd / 环境变量示例
-└── .github/workflows/ci.yml        # fmt / clippy / test / 生成物零 diff / typecheck
+└── .github/workflows/ci.yml        # fmt / clippy / test / 生成物零 diff / typecheck / TS test
 ```
 
 ## 环境要求
 
 - Rust：按 `rust-toolchain.toml` 自动安装（1.100.1，含 rustfmt/clippy）
+- arrow-rs / parquet：`60.2.0`（Cargo.lock 锁定；ADR 要求 >= 60.0.0）
 - Node.js 22 + pnpm 10.12.4
-- 本地需有 C 链接器（`build-essential`）与常见的 OpenSSL 运行库
+- C 链接器（`build-essential`）与常用 libc 开发包
 
 ## 快速开始
 
 ```bash
-# 1. 安装前端依赖并生成/校验协议类型
 pnpm install
 bash scripts/gen-protocol.sh
 git diff --exit-code -- web/packages/protocol-ts/src/generated
 
-# 2. Rust 质量门禁（与 CI 一致）
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
-# 3. 前端类型检查与构建
-pnpm -r typecheck
-pnpm -r build
+pnpm -r --if-present typecheck
+pnpm -r --if-present test
+pnpm -r --if-present build
 ```
 
-## 运行服务
+运行服务与部署：
 
 ```bash
-# 生成一个本地夹具（零依赖，纯 Parquet 写盘）
 cargo run -p speedteam-dataset --example write-fixture -- fixtures/sales.parquet 5000
+SPEEDTEAM_DATA_ROOT=$PWD/fixtures SPEEDTEAM_BIND=127.0.0.1:8088 cargo run -p speedteam-server
 
-SPEEDTEAM_DATA_ROOT=$PWD/fixtures SPEEDTEAM_BIND=127.0.0.1:8088 \
-  cargo run -p speedteam-server
+curl -s localhost:8088/healthz
+curl -s localhost:8088/readyz
 ```
 
 ```bash
-curl -s localhost:8088/healthz   # {"status":"ok"}
-curl -s localhost:8088/readyz    # 200：datasets/total_rows；无数据集或存在零行数据集时 503
-```
-
-服务日志为结构化 JSON（stdout），SIGTERM/SIGINT 触发优雅停机。
-
-## 测试覆盖
-
-| 模块 | 覆盖点 |
-| --- | --- |
-| `protocol::frame` | 36B 帧头小端字段布局、往返、MAGIC 按字节比较、版本/类型/载荷上限、心跳无载荷、12B 前缀往返与上限、CRC32 标准向量、粘包、半包（逐偏移切分）、1 字节切片、损坏 MAGIC、超长载荷声明 |
-| `protocol::error` | 三通道错误码归属、400/404/409/503 映射、ERROR 帧只允许三个服务端码、ErrorBody/EndBody 序列化 |
-| `protocol::schema` | SHA-256 前 8B 的 `schema_hash` 已知向量、codec 声明覆盖后的 hash 变化、`speedteam.codec` 读取与错误分支 |
-| `dataset::planner` | 帧行数边界 [500,4000]、首帧固定 1,000、其余会话级固定、分帧无空洞/无重叠、尾帧截断、缓存键 `${offset}:${count}` |
-| `dataset::parquet_source` | 元数据读取、首帧读取、跨 row group 读取、尾帧截断、越界空批、sample 默认实现 |
-| `dataset::registry` | 目录非法、空目录不 ready、按 key 排序加载、零行数据集阻塞 ready、损坏文件报错 |
-| `server` | /healthz 200、/readyz 200/503 分支、配置默认值与非法值、Accept 协商、参数校验、响应头常量 |
-
-## 协议要点（已固化）
-
-- 帧头固定 36 字节小端；`MAGIC` 按字节比较（`STRM`）。
-- 载荷前置区 12 字节 `[8B schema_hash][4B uncompressed_len]`；HEARTBEAT 无前缀、无载荷。
-- `payload_len` / `uncompressed_len` 上限 8 MiB。
-- `schema_hash` = SHA-256(SCHEMA payload) 前 8 字节；codec 声明位于 `Field.custom_metadata["speedteam.codec"]`，因此天然被覆盖。
-- 帧大小**会话级固定**，仅 `/stream` 首帧固定 1,000 行；缓存键 `${row_offset}:${row_count}`。
-- 错误码三通道：HTTP（400/404/409/503）、ERROR 帧（仅 `DATASET_READ_ERROR` / `SERVER_SHUTDOWN` / `INTERNAL_ERROR`）、客户端本地（含 `CODEC_PROFILE_UNSUPPORTED`）。
-- `/frames`：`offset` + `frame_rows`（500–4,000）；两接口统一 `X-Speedteam-*` 响应头，`rows_total` 走响应头。
-- TS 生成物（5 个）：`CodecId.ts`、`ErrorCode.ts`、`ErrorBody.ts`、`EndReason.ts`、`EndBody.ts`；
-  手写部分只有 `wire/header.ts`（帧头 + 12B 前缀 + `FrameType` 数值常量）。
-
-## 部署
-
-```bash
-# 二进制与静态资源
 cargo build --release -p speedteam-server
-install -m 0755 target/release/speedteam-server /srv/speedteam/bin/speedteam-server
-
-# systemd
 sudo install -m 0644 deploy/systemd/speedteam-server.service /etc/systemd/system/
 sudo install -m 0644 deploy/speedteam.env.example /etc/speedteam/server.env
-sudo systemctl daemon-reload && sudo systemctl enable --now speedteam-server
-
-# Nginx（含 chunked 直通、gzip off、300s 超时）
 sudo cp deploy/nginx/speedteam.conf /etc/nginx/conf.d/speedteam.conf
-sudo nginx -t && sudo systemctl reload nginx
 ```
 
-网络条件注入：`sudo scripts/netem.sh apply a eth0`（A 档 100 Mbps/30 ms）、
-`sudo scripts/netem.sh apply b eth0`（B 档 10 Mbps/100 ms）、`sudo scripts/netem.sh clear eth0`。
+网络条件：`sudo scripts/netem.sh apply a eth0`（100 Mbps/30 ms）、
+`sudo scripts/netem.sh apply b eth0`（10 Mbps/100 ms）、`sudo scripts/netem.sh clear eth0`。
 
-## 已完成 / 未完成边界
+## M1 已实现
 
-**已完成**
+| 能力 | 位置 | 关键点 |
+| --- | --- | --- |
+| 帧头 / 帧边界 | `protocol::frame` | 36 B 小端；MAGIC 逐字节；`frame_type` 原始 u16（0 非法、>=6 保留可跳过）；粘包/半包/1 字节切片；8 MiB 上限 |
+| 载荷前缀 / Zstd / CRC | `protocol::payload` | `[8B schema_hash][4B uncompressed_len]`；Zstd level 3；CRC32 覆盖前缀 + 压缩正文 |
+| SCHEMA payload | `protocol::schema` | `[4B len][schema message][4B stats_len][stats]`；hash 只取 schema message 段 SHA-256 前 8 B（u64 LE）；stats 不入 hash；metadata 确定性排序 |
+| DATA payload | `codec::profile` | `[DictionaryBatch...][RecordBatch]` 自包含；每帧新建 tracker；字典全量、id 顺序稳定 |
+| codec | `codec::{plain,dictionary,delta}` | profile v2；r1/r2/r3/r4 规则；delta 32/64 位约束用 i128 严格小于；编码期越界直接报错，不静默降级 |
+| ERROR / END / HEARTBEAT | `protocol::frame_body` | 统一 `encode_frame_body` / `decode_frame_body`；END reason 四值；HEARTBEAT 36 B 全零 |
+| 错误码三通道 | `protocol::error` | 客户端本地 / ERROR 帧（仅三码）/ HTTP 400·404·409·503·500；TS 自动生成 |
+| TS 类型 | `web/packages/protocol-ts` | FrameType/CodecId 数值联合 + 运行时常量；Error/End 由 ts-rs 生成；`wire/` 帧头与前缀；`view.ts` 逻辑类型、frameKey、schema-ready 列 |
+| 常量一致性 | `tests/envelope_constants.rs` / `test/generated.constants.test.ts` | Rust 与 TS 双侧断言编号 |
 
-1. Rust workspace（protocol / dataset / server / bench）、pnpm 骨架、固定工具链、CI。
-2. `frame.rs`：36B 帧头小端编解码、MAGIC 按字节比较、12B 前缀、CRC32、粘包/半包/1 字节切片单测。
-3. `ErrorBody` / `EndBody` / `ErrorCode` / `EndReason` / `CodecId` 与 ts-rs 生成链路；
-   生成物入库并由 CI `git diff --exit-code` 校验。`FrameType` 线上是 `u16`，ts-rs 只会生成
-   字符串联合，故在 `wire/header.ts` 手写数值常量，避免类型语义与线上不一致。
-4. `crates/dataset`：`ParquetSource`、`DatasetRegistry`、`FramePlanner`（会话级固定帧、首帧 1,000 行）。
-5. Nginx / systemd / env 示例、`netem.sh`、`bench` 骨架、`/healthz` 与 `/readyz`。
+### 协议常量
 
-**未完成（等 ADR v1.1 定稿）**
+- 信封版本 1，codec profile 版本 2，stats_version 1。
+- 帧类型：`1 SCHEMA / 2 DATA / 3 HEARTBEAT / 4 ERROR / 5 END`。
+- CodecId：`1 plain / 2 dictionary / 3 delta / 4 rle（保留禁用）`。
+- 错误码：`PROTOCOL_VERSION_UNSUPPORTED`、`CODEC_PROFILE_UNSUPPORTED`、`SCHEMA_VERSION_UNSUPPORTED`、
+  `SCHEMA_HASH_MISMATCH`、`FRAME_TOO_LARGE`、`CHECKSUM_MISMATCH`、`FRAME_ORDER_VIOLATION`、
+  `DECOMPRESS_ERROR`、`PROTOCOL_ERROR`、`DATASET_READ_ERROR`、`SERVER_SHUTDOWN`、`INTERNAL_ERROR`、
+  `INVALID_QUERY`、`DATASET_NOT_FOUND`、`DATASET_UNAVAILABLE`。
+- 结束原因：`complete / row_limit / server_shutdown / error`。
 
-- SCHEMA payload 的编码/解析（Arrow IPC 序列化、`speedteam.*` 元数据写入、schema 帧组装）。
-- `encode_frame_body` / `decode_frame_body` 与 dictionary / delta / rle / plain 的具体列级编码器。
-- `/api/v2/datasets/{dataset}/stream`、`/frames` 的帧体写出与 HEARTBEAT/ERROR/END 写入器。
-- decode-worker 的 `frameCodec.ts` / `recordBatch.ts`、`packages/table`、`apps/web`。
-- 基准脚本（JSON 基线、CDP 采集）与 bench 报告落档；当前 `bench` 仅覆盖帧层。
+## 测试
 
-## 待架构师确认的假设
+```bash
+cargo test --workspace     # 114 项
+pnpm -r --if-present test  # 3 项（生成常量）
+```
 
-1. **409 语义**：定稿只给「开流前 400/404/409/503」。当前把 409 定义为
-   `STREAM_CONFLICT`（同一数据集已有活跃流，对应单连接原则）。若 409 实际表示其他冲突
-   （如 schema/profile 冲突），只需改 `ErrorCode` 与映射，不影响其他层。
-2. **Accept 不匹配**：v1.1 摘要未保留 406，当前按 `INVALID_REQUEST`(400) 处理。
-3. **`/readyz`**：沿用 ADR 口径「至少一个数据集且全部 `row_count > 0`」。
-4. **bench 骨架**：未引入 criterion，先用自计时二进制输出 JSON，待 M4 再替换并接入报告留档。
+覆盖重点：帧头布局与非法字段、粘包/半包/1 字节切片、前缀与压缩上限、CRC、SCHEMA 布局与
+hash 快照、stats 快照、ERROR/END/HEARTBEAT 往返、plain/dictionary/delta 往返与边界
+（i32 极差、2^53 上下界、全 null）、跨 row group 读取、健康检查、配置校验、Accept 协商。
+
+`tests/golden_snapshot.rs` 中的 schema hash 快照与 arrow-rs 版本绑定，升级 arrow 需评审并更新。
+
+## M1 边界与已知偏差
+
+1. **DictionaryBatch id**：arrow-rs 60 起 `DictionaryBatch.id` 由 IPC writer 按「字典列出现顺序」
+   分配，无法写入绝对列序号；本实现把同一序号写进 `Field.dict_id`，schema 声明与消息一致。
+   若 ADR 的「dict_id = 列序号」被解释为绝对列号，需要架构师确认（当前两者在「全部列均为
+   dictionary」时等价，混合表由 schema 顺序权威映射）。
+2. **delta 规划输入**：`plan_profile` 仅基于样本（默认 2,000 行）；Parquet footer 列统计参与
+   规划属数据层增强，尚未接入。编码期仍会按 §3.5.1 严格断言，越界报错而不是回落。
+3. **bench**：仅覆盖帧头/前缀/CRC/整帧拼装；payload 与 codec 吞吐等 M4 基准留待补。
+4. **dataset / server 的帧规划**仍是 M1 前的固定帧逻辑（首帧 1,000、会话固定），
+   v1.3.1 的「按行数估算 + 环境变量覆盖」在 M2 实现；因此当前不声明满足 M2 验收。
+5. 流式接口 `/api/v2/datasets/{dataset}/stream`、`/frames` 与前端 decode-worker（`frameCodec.ts` /
+   `recordBatch.ts`）、`packages/table`、`apps/web` 均未实现（M2/M3）。
+
+## 数据与部署
+
+- 数据集为只读 Parquet，启动时扫描 `SPEEDTEAM_DATA_ROOT` 下 `*.parquet`。
+- `/healthz` 只看进程存活；`/readyz` 要求至少一个数据集且全部 `row_count > 0`。
+- Nginx 配置关闭 buffering/gzip、chunked 直通、300s 超时；systemd 以只读数据目录运行。

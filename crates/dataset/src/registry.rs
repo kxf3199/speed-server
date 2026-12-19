@@ -197,7 +197,6 @@ pub(crate) mod test_support {
     use arrow::datatypes::{DataType, Field, Schema};
     use arrow::record_batch::RecordBatch;
     use parquet::arrow::ArrowWriter;
-    use parquet::file::properties::WriterProperties;
 
     pub(crate) fn fixture_schema() -> Arc<Schema> {
         Arc::new(Schema::new(vec![
@@ -219,14 +218,16 @@ pub(crate) mod test_support {
         ));
         let batch = RecordBatch::try_new(schema.clone(), vec![ids, names, regions]).unwrap();
 
-        let props = WriterProperties::builder()
-            .set_max_row_group_size(row_group_size)
-            .build();
         let file = File::create(path).unwrap();
-        let mut writer = ArrowWriter::try_new(file, schema, Some(props)).unwrap();
-        // 零行数据集不写 batch，直接关闭以得到 row_count = 0 的合法 Parquet 文件。
-        if rows > 0 {
-            writer.write(&batch).unwrap();
+        let mut writer = ArrowWriter::try_new(file, schema, None).unwrap();
+        // 按 row_group_size 分块写入并 flush，显式控制 row group 边界。
+        let chunk = row_group_size.max(1) as i64;
+        let mut start = 0i64;
+        while start < rows {
+            let len = (rows - start).min(chunk) as usize;
+            writer.write(&batch.slice(start as usize, len)).unwrap();
+            writer.flush().unwrap();
+            start += len as i64;
         }
         writer.close().unwrap();
     }

@@ -62,7 +62,7 @@ pub fn measure(name: &'static str, iterations: u64, mut op: impl FnMut()) -> Ben
 #[cfg(test)]
 mod tests {
     use super::*;
-    use speedteam_protocol::{crc32, FrameHeader, FrameType, PayloadPrefix};
+    use speedteam_protocol::{crc32, FrameHeader, PayloadPrefix};
     use std::hint::black_box;
 
     #[test]
@@ -90,14 +90,14 @@ mod tests {
 
     #[test]
     fn frame_roundtrip_is_measurable() {
-        let header = FrameHeader::new(FrameType::Data, 0, 0, 1_000, 12, crc32(b"payload"));
+        let header = FrameHeader::data(0, 0, 1_000, 12, crc32(b"payload"));
         let bytes = header.encode().unwrap();
         let result = measure("frame_header_decode", 1_000, || {
             black_box(FrameHeader::decode(&bytes).unwrap());
         });
         assert!(result.ns_per_op > 0.0);
 
-        let prefix = PayloadPrefix::new([1, 2, 3, 4, 5, 6, 7, 8], 1_024);
+        let prefix = PayloadPrefix::new(u64::from_le_bytes([1, 2, 3, 4, 5, 6, 7, 8]), 1_024);
         let prefix_bytes = prefix.encode();
         let decoded = measure("payload_prefix_decode", 1_000, || {
             black_box(PayloadPrefix::decode(&prefix_bytes).unwrap());

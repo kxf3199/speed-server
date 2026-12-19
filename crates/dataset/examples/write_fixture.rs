@@ -13,7 +13,6 @@ use arrow::array::{ArrayRef, Int64Array, StringArray};
 use arrow::datatypes::{DataType, Field, Schema};
 use arrow::record_batch::RecordBatch;
 use parquet::arrow::ArrowWriter;
-use parquet::file::properties::WriterProperties;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
@@ -45,10 +44,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ));
     let batch = RecordBatch::try_new(schema.clone(), vec![ids, names, regions])?;
 
-    let props = WriterProperties::builder()
-        .set_max_row_group_size(100_000)
-        .build();
-    let mut writer = ArrowWriter::try_new(File::create(&out)?, schema, Some(props))?;
+    let mut writer = ArrowWriter::try_new(File::create(&out)?, schema, None)?;
     if rows > 0 {
         writer.write(&batch)?;
     }

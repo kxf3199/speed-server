@@ -44,5 +44,7 @@ jobs:
         run: git diff --exit-code -- web/packages/protocol-ts/src/generated
       - name: Typecheck
         run: pnpm -r --if-present typecheck
+      - name: TS tests (generated constants)
+        run: pnpm -r --if-present test
       - name: Build
         run: pnpm -r --if-present build

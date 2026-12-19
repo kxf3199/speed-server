@@ -15,9 +15,10 @@ license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
-# 数据与列式格式
-arrow = "55"
-parquet = { version = "55", default-features = false, features = ["arrow", "zstd"] }
+# 数据与列式格式（ADR 要求 arrow-rs >= 60.0.0，schema_hash 依赖 metadata 排序行为）
+arrow = "60"
+parquet = { version = "60", default-features = false, features = ["arrow", "zstd"] }
+zstd = "0.13"
 
 # Web / 运行时
 axum = "0.8"

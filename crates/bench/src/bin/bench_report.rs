@@ -5,22 +5,15 @@
 use std::hint::black_box;
 
 use speedteam_bench::{measure, BenchReport};
-use speedteam_protocol::{crc32, FrameHeader, FrameType, PayloadPrefix};
+use speedteam_protocol::{crc32, FrameHeader, PayloadPrefix};
 
 fn main() {
     let iterations = parse_iterations();
 
     let payload = vec![0x5Au8; 256 * 1024];
-    let header = FrameHeader::new(
-        FrameType::Data,
-        0,
-        0,
-        2_000,
-        payload.len() as u32,
-        crc32(&payload),
-    );
+    let header = FrameHeader::data(0, 0, 2_000, payload.len() as u32, crc32(&payload));
     let header_bytes = header.encode().expect("header encodes");
-    let prefix = PayloadPrefix::new([0xAB; 8], payload.len() as u32);
+    let prefix = PayloadPrefix::new(u64::from_le_bytes([0xAB; 8]), payload.len() as u32);
     let prefix_bytes = prefix.encode();
 
     let mut results = Vec::new();
