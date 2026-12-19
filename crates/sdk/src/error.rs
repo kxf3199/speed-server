@@ -13,6 +13,8 @@ pub enum ErrorLayer {
     Decode,
     Network,
     Fallback,
+    /// 服务端·流内 ERROR 帧（唯一对外表现）。
+    Server,
 }
 
 impl ErrorLayer {
@@ -23,6 +25,7 @@ impl ErrorLayer {
             Self::Decode => "SCS-DECODE",
             Self::Network => "SCS-NET",
             Self::Fallback => "SCS-FALLBACK",
+            Self::Server => "SCS-SRV",
         }
     }
 }
@@ -59,6 +62,12 @@ pub enum ErrorCode {
     FallbackPagedFailed,
     FallbackJsonFailed,
     FallbackDisabled,
+    /// `DATASET_READ_ERROR`（服务端·流内 ERROR 帧）。
+    ServerDatasetRead,
+    /// `SERVER_SHUTDOWN`（服务端·流内 ERROR 帧）。
+    ServerShutdown,
+    /// `INTERNAL_ERROR`（服务端·流内 ERROR 帧）。
+    ServerInternal,
 }
 
 impl ErrorCode {
@@ -91,6 +100,9 @@ impl ErrorCode {
             Self::FallbackPagedFailed => "SCS-FALLBACK-002",
             Self::FallbackJsonFailed => "SCS-FALLBACK-003",
             Self::FallbackDisabled => "SCS-FALLBACK-004",
+            Self::ServerDatasetRead => "SCS-SRV-001",
+            Self::ServerShutdown => "SCS-SRV-002",
+            Self::ServerInternal => "SCS-SRV-003",
         }
     }
 
@@ -123,6 +135,9 @@ impl ErrorCode {
             | Self::FallbackPagedFailed
             | Self::FallbackJsonFailed
             | Self::FallbackDisabled => ErrorLayer::Fallback,
+            Self::ServerDatasetRead | Self::ServerShutdown | Self::ServerInternal => {
+                ErrorLayer::Server
+            }
         }
     }
 
@@ -168,6 +183,9 @@ impl ErrorCode {
             Self::FallbackPagedFailed => "分页加载失败，请重试",
             Self::FallbackJsonFailed => "加载失败，请稍后重试",
             Self::FallbackDisabled => "流式加载不可用，请联系管理员",
+            Self::ServerDatasetRead => "服务端读取数据失败，请稍后重试",
+            Self::ServerShutdown => "服务正在重启，请稍后重试",
+            Self::ServerInternal => "服务端内部错误，请稍后重试",
         }
     }
 
@@ -179,6 +197,17 @@ impl ErrorCode {
             Self::NetFirstFrameTimeout | Self::NetStreamClosed => 504,
             _ => 500,
         }
+    }
+}
+
+/// 把 schema 元数据里的 codec 取值解析成 wire CodecId（数值或名字，含保留值 4）。
+fn parse_codec_id(value: &str) -> Option<u8> {
+    match value {
+        "plain" => Some(1),
+        "dictionary" => Some(2),
+        "delta" => Some(3),
+        "rle" => Some(4),
+        other => other.parse::<u8>().ok(),
     }
 }
 
@@ -218,6 +247,10 @@ pub struct SdkError {
     pub retryable: bool,
     pub context: ErrorContext,
     pub detail: String,
+    /// `SCS-SCHEMA-004` 必填：命中列的 wire CodecId（含保留值 4 / RLE）。
+    pub codec_id: Option<u8>,
+    /// `SCS-SCHEMA-004` 必填：schema 级 `codec_profile_version`。
+    pub codec_profile_version: Option<u16>,
 }
 
 impl SdkError {
@@ -228,12 +261,35 @@ impl SdkError {
             retryable: code.retryable(),
             context: ErrorContext::default(),
             detail: detail.into(),
+            codec_id: None,
+            codec_profile_version: None,
         }
     }
 
     pub fn with_context(mut self, context: ErrorContext) -> Self {
         self.context = context;
         self
+    }
+
+    /// 记录 codec 定位信息（`SCS-SCHEMA-004` 的两个必填字段）。
+    pub fn with_codec_profile(mut self, codec_id: Option<u8>, version: Option<u16>) -> Self {
+        self.codec_id = codec_id;
+        self.codec_profile_version = version;
+        self
+    }
+
+    /// 客户端本地检出 codec / profile 不支持：至少带一个定位字段。
+    pub fn codec_profile_unsupported(
+        detail: impl Into<String>,
+        codec_id: Option<u8>,
+        codec_profile_version: Option<u16>,
+    ) -> Self {
+        debug_assert!(
+            codec_id.is_some() || codec_profile_version.is_some(),
+            "SCS-SCHEMA-004 requires codecId or codecProfileVersion"
+        );
+        Self::new(ErrorCode::CodecProfileUnsupported, detail)
+            .with_codec_profile(codec_id, codec_profile_version)
     }
 
     pub fn user_message(&self) -> &'static str {
@@ -299,7 +355,15 @@ impl SdkError {
                 ErrorCode::FrameIncomplete
             }
         };
-        Self::new(code, error.to_string()).with_context(context)
+        let detail = error.to_string();
+        let (codec_id, profile_version) = match &error {
+            P::UnsupportedCodec { value, .. } => (parse_codec_id(value), None),
+            P::UnsupportedCodecProfile(version) => (None, Some(*version)),
+            _ => (None, None),
+        };
+        Self::new(code, detail)
+            .with_context(context)
+            .with_codec_profile(codec_id, profile_version)
     }
 
     /// ADR wire `ErrorCode`（ERROR 帧载荷）→ SCS 码。
@@ -314,9 +378,10 @@ impl SdkError {
             WireErrorCode::FrameOrderViolation => ErrorCode::FrameOrderViolation,
             WireErrorCode::DecompressError => ErrorCode::DecodeZstdFailed,
             WireErrorCode::ProtocolError => ErrorCode::FrameBadMagic,
-            WireErrorCode::DatasetReadError => ErrorCode::FallbackPagedFailed,
-            WireErrorCode::ServerShutdown => ErrorCode::NetStreamClosed,
-            WireErrorCode::InternalError => ErrorCode::FallbackPagedFailed,
+            // 总则：ERROR 帧只承载这三种码，各自有独立对外码（不再复用泛化码）。
+            WireErrorCode::DatasetReadError => ErrorCode::ServerDatasetRead,
+            WireErrorCode::ServerShutdown => ErrorCode::ServerShutdown,
+            WireErrorCode::InternalError => ErrorCode::ServerInternal,
             WireErrorCode::InvalidQuery
             | WireErrorCode::DatasetNotFound
             | WireErrorCode::DatasetUnavailable => ErrorCode::NetHttpStatus,
@@ -360,6 +425,20 @@ mod tests {
             ErrorContext::default(),
         );
         assert_eq!(version.code.as_str(), "SCS-SCHEMA-004");
+        // codec 错误对象两个定位字段（客户端本地检出时填）。
+        assert_eq!(version.codec_profile_version, Some(3));
+        assert_eq!(version.codec_id, None);
+
+        let codec = SdkError::from_protocol(
+            ProtocolError::UnsupportedCodec {
+                column: "region".to_string(),
+                value: "4".to_string(),
+            },
+            ErrorContext::default(),
+        );
+        assert_eq!(codec.code.as_str(), "SCS-SCHEMA-004");
+        assert_eq!(codec.codec_id, Some(4));
+        assert_eq!(codec.codec_profile_version, None);
         assert_ne!(version.code.as_str(), "SCS-SCHEMA-005");
     }
 
@@ -374,7 +453,7 @@ mod tests {
         assert_eq!(error.code.as_str(), "SCS-SCHEMA-005");
     }
 
-    const ALL: [ErrorCode; 27] = [
+    const ALL: [ErrorCode; 30] = [
         ErrorCode::SchemaHashMismatch,
         ErrorCode::SchemaParseFailed,
         ErrorCode::SchemaVersionUnsupported,
@@ -402,6 +481,9 @@ mod tests {
         ErrorCode::FallbackPagedFailed,
         ErrorCode::FallbackJsonFailed,
         ErrorCode::FallbackDisabled,
+        ErrorCode::ServerDatasetRead,
+        ErrorCode::ServerShutdown,
+        ErrorCode::ServerInternal,
     ];
 
     #[test]
@@ -416,7 +498,7 @@ mod tests {
                 code.layer().prefix()
             );
         }
-        assert_eq!(seen.len(), 27);
+        assert_eq!(seen.len(), 30);
         assert_eq!(
             ALL.iter()
                 .filter(|code| code.retryable())
@@ -457,8 +539,19 @@ mod tests {
 
     #[test]
     fn wire_error_codes_map_without_changing_them() {
-        let error = SdkError::from_wire(WireErrorCode::ServerShutdown, "server restarting");
-        assert_eq!(error.code, ErrorCode::NetStreamClosed);
-        assert_eq!(error.user_message(), "连接中断，正在恢复");
+        // 三个流内 ERROR 帧码各有独立对外码（SCS-SRV-*），不再复用泛化码。
+        let shutdown = SdkError::from_wire(WireErrorCode::ServerShutdown, "server restarting");
+        assert_eq!(shutdown.code, ErrorCode::ServerShutdown);
+        assert_eq!(shutdown.code.as_str(), "SCS-SRV-002");
+        assert!(!shutdown.retryable);
+        assert!(shutdown.detail.contains("server restarting"), "服务端 message 进 detail");
+
+        let read = SdkError::from_wire(WireErrorCode::DatasetReadError, "parquet io");
+        assert_eq!(read.code, ErrorCode::ServerDatasetRead);
+        assert_eq!(read.code.as_str(), "SCS-SRV-001");
+
+        let internal = SdkError::from_wire(WireErrorCode::InternalError, "boom");
+        assert_eq!(internal.code, ErrorCode::ServerInternal);
+        assert_eq!(internal.code.as_str(), "SCS-SRV-003");
     }
 }

@@ -37,6 +37,36 @@ impl PrepareError {
             Self::Dataset(_) | Self::Protocol(_) => speedteam_protocol::ErrorCode::InternalError,
         }
     }
+
+    /// 对外文案：codec/profile 类细节只在日志里，不写进响应体
+    /// （`CODEC_PROFILE_UNSUPPORTED` 是客户端本地错误，服务端不得下发）。
+    pub fn public_message(&self) -> String {
+        match self {
+            Self::Protocol(_) => "dataset schema is not streamable".to_string(),
+            other => other.to_string(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use speedteam_protocol::{ErrorCode, ProtocolError};
+
+    #[test]
+    fn codec_profile_errors_are_never_server_error_frames() {
+        let error = PrepareError::Protocol(ProtocolError::UnsupportedCodecProfile(3));
+        assert_eq!(error.code(), ErrorCode::InternalError);
+        assert_ne!(error.code(), ErrorCode::CodecProfileUnsupported);
+        assert_eq!(error.public_message(), "dataset schema is not streamable");
+
+        let codec = PrepareError::Protocol(ProtocolError::UnsupportedCodec {
+            column: "region".to_string(),
+            value: "rle".to_string(),
+        });
+        assert_eq!(codec.code(), ErrorCode::InternalError);
+        assert!(!codec.public_message().contains("codec"));
+    }
 }
 
 /// 读取数据集 `Schema.metadata.speedteam.schema_version`；缺失时按 1。

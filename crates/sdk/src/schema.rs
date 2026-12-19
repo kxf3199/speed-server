@@ -211,5 +211,9 @@ mod tests {
         let error = SchemaHandle::from_ipc(&message).unwrap_err();
         // v0.6：codec profile 版本不支持归到 CODEC_PROFILE_UNSUPPORTED → SCS-SCHEMA-004。
         assert_eq!(error.code, ErrorCode::CodecProfileUnsupported);
+        assert!(
+            error.codec_profile_version.is_some(),
+            "必须带出 codecProfileVersion"
+        );
     }
 }

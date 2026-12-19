@@ -77,7 +77,7 @@ pub async fn stream(
         Ok(Ok(prepared)) => prepared,
         Ok(Err(error)) => {
             warn!(dataset = %dataset, %error, "session prepare failed");
-            return error_response(error.code(), &dataset, error.to_string());
+            return error_response(error.code(), &dataset, error.public_message());
         }
         Err(error) => {
             warn!(dataset = %dataset, %error, "session prepare task failed");
