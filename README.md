@@ -171,3 +171,12 @@ SCHEMA + stats 解析（`stats_len=0` 与 codec/rule 映射）、真实 5,000 �
 - 前端产物在 `web/apps/web/dist`，由静态服务器托管并把 `/api` 反向代理到后端；
   生产环境用 Nginx 同时托管静态文件与 `/api/v2/datasets/`（配置见 `deploy/nginx/speedteam.conf`）。
 - Nginx 配置关闭 buffering/gzip、chunked 直通、300s 超时；systemd 以只读数据目录运行。
+
+## 首期 SDK（协议与数据层）
+
+- Rust crate：`crates/sdk`（包名 `speed-stream`）— schema/帧/codec/流写入端/`/frames` 分页。
+- TS 包：`web/packages/stream-client`（`@speedteam/stream-client`）— chunked 流客户端、
+  Worker 解码、首帧超时降级、帧级重试预算。
+- 包结构、稳定级别、测试与 E2E 运行方式见 `sdk/README.md`；
+  规格与 ADR 的差异清单见 `sdk/CONFLICTS.md`。
+- 不含 UI：`web/packages/table` 与 `apps/web` 的 `.vue` 不进入 SDK。
