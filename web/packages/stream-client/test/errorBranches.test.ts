@@ -183,6 +183,10 @@ test('可重试 ERROR 帧 → 切分页并保留对外码与 detail', async () =
     ['DECOMPRESS_ERROR', 'SCS-DECODE-001'],
     ['SERVER_SHUTDOWN', 'SCS-NET-005'],
     ['INVALID_QUERY', 'SCS-NET-002'],
+    // 运维态：运维下掉数据集 / 单帧超限，走真实 ERROR 帧回放。
+    ['DATASET_NOT_FOUND', 'SCS-NET-002'],
+    ['DATASET_UNAVAILABLE', 'SCS-NET-002'],
+    ['FRAME_TOO_LARGE', 'SCS-FRAME-004'],
   ];
   for (const [wire, expected] of cases) {
     await withFetch(

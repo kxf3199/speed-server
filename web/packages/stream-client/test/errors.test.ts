@@ -10,8 +10,8 @@ import {
   toSdkError,
 } from '../src/errors.ts';
 
-test('ERROR_CATALOG 覆盖契约 §3.2（v1.0）的 26 个码', () => {
-  assert.equal(catalogSize(), 26);
+test('ERROR_CATALOG 覆盖契约 §3.2（v0.6）的 27 个码', () => {
+  assert.equal(catalogSize(), 27);
   assert.deepEqual(Object.keys(ERROR_CATALOG).sort(), [
     'SCS-DECODE-001',
     'SCS-DECODE-002',
@@ -39,6 +39,7 @@ test('ERROR_CATALOG 覆盖契约 §3.2（v1.0）的 26 个码', () => {
     'SCS-SCHEMA-002',
     'SCS-SCHEMA-003',
     'SCS-SCHEMA-004',
+    'SCS-SCHEMA-005',
   ]);
   const prefixByLayer: Record<string, string> = {
     schema: 'SCS-SCHEMA',
@@ -86,6 +87,15 @@ test('wire 错误码映射到 SCS 目录', () => {
   assert.equal(fromWireCode('SCHEMA_VERSION_UNSUPPORTED', 'v9').code, 'SCS-SCHEMA-003');
   assert.equal(fromWireCode('SERVER_SHUTDOWN', 'bye').code, 'SCS-NET-005');
   assert.equal(fromWireCode('UNKNOWN_THING', 'x').code, 'SCS-FALLBACK-003');
+});
+
+test('v0.6：004 固定为 codec profile，005 为列描述非法（号码不复用）', () => {
+  assert.equal(ERROR_CATALOG['SCS-SCHEMA-004'].userMessage, '数据编码格式不支持，请升级后重试');
+  assert.equal(ERROR_CATALOG['SCS-SCHEMA-005'].userMessage, '数据字段异常，请稍后重试');
+  assert.equal(ERROR_CATALOG['SCS-SCHEMA-005'].retryable, false);
+  assert.equal(ERROR_CATALOG['SCS-SCHEMA-005'].layer, 'schema');
+  // 005 只能由 SDK 内部（列描述校验）产生，wire 上没有对应码。
+  assert.equal(fromWireCode('CODEC_PROFILE_UNSUPPORTED', 'codec: 4').code, 'SCS-SCHEMA-004');
 });
 
 test('wire 15 个错误码逐一映射到 SCS 目录', () => {

@@ -1,7 +1,9 @@
 /**
- * 统一错误目录（契约 §3.2，v1.0 起共 26 个 SCS-* 码）。
+ * 统一错误目录（契约 §3.2，v0.6 起共 27 个 SCS-* 码）。
  *
  * v1.0 变更：删除 `SCS-FRAME-008`（空闲超时，ADR 不再要求客户端定时器），见 `sdk/MIGRATION.md`。
+ * v0.6 变更：`SCS-SCHEMA-004` 固定表示 `CODEC_PROFILE_UNSUPPORTED`；原「列描述非法」顺延为
+ * `SCS-SCHEMA-005`，号码不复用。
  * wire 上的 `ErrorBody.code` 仍是 ADR 的 SCREAMING_SNAKE_CASE，不因 SDK 改名。
  */
 
@@ -21,7 +23,8 @@ export const ERROR_CATALOG = {
   'SCS-SCHEMA-001': { layer: 'schema', retryable: false, userMessage: '数据已更新，正在重新同步', recovery: 'rebuild' },
   'SCS-SCHEMA-002': { layer: 'schema', retryable: false, userMessage: '数据格式无法读取，请刷新页面', recovery: 'degrade' },
   'SCS-SCHEMA-003': { layer: 'schema', retryable: false, userMessage: '当前页面版本过旧，请升级后重试', recovery: 'none' },
-  'SCS-SCHEMA-004': { layer: 'schema', retryable: false, userMessage: '数据字段异常，请稍后重试', recovery: 'degrade' },
+  'SCS-SCHEMA-004': { layer: 'schema', retryable: false, userMessage: '数据编码格式不支持，请升级后重试', recovery: 'degrade' },
+  'SCS-SCHEMA-005': { layer: 'schema', retryable: false, userMessage: '数据字段异常，请稍后重试', recovery: 'degrade' },
   'SCS-FRAME-001': { layer: 'frame', retryable: false, userMessage: '数据通道异常，正在切换备用通道', recovery: 'degrade' },
   'SCS-FRAME-002': { layer: 'frame', retryable: false, userMessage: '数据通道异常，正在切换备用通道', recovery: 'degrade' },
   'SCS-FRAME-003': { layer: 'frame', retryable: false, userMessage: '收到未知数据块，已跳过', recovery: 'degrade' },
