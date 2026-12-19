@@ -104,6 +104,10 @@ session.close();
   并通过 `onDegrade` 回调发出 `{ reason, state, lastError }` 信号；
   服务端 `/api/v1` 尚未接线，客户端**不请求该端点**。
 - 重试状态为 `session.retryState`：按 `frameKey` 的 `frameAttempts` + `globalRetries`。
+- **零配置预取与窗口（SDK 内部）**：常速预取 2 帧、快速滚动（>3 屏/s，按消费帧
+  行距/耗时估算）预取 3 帧；内存保留当前帧 ±3 帧（最多 7 帧），帧交出后窗口外立即释放。
+  不对外暴露任何窗口/预取参数，调用方无需配置。
+- 未知 `CodecId`（非 1/2/3，含保留值 4）在 Rust 与 TS 两侧均硬报错，不静默按 plain 解释。
 - SDK 只在连接层做上述策略；不修改已有 `apps/web` 的演示重连逻辑。
 
 ### 3.3 TS：单独使用 `/frames`
@@ -143,7 +147,7 @@ let stream = retrier
 | --- | --- |
 | 计划稳定（计划进入 v1） | `FrameHeader`、`PayloadPrefix`、帧类型 / 错误码 / END 原因等静态信封、`SUPPORTED_SCHEMA_VERSIONS`、`./generated` |
 | 0.x 可能破坏 | `SchemaHandle`、`CodecProfile`、`FrameConfig`、`SdkError`、`ERROR_CATALOG`、`createStreamClient`、`loadSchema` / `getSchemaCache` |
-| staging（实验，随时改） | `StreamWriter`、`FrameObserver`、`fetch_frames` / `FramesRetrier`、`createArrowDecoder`、`retryState` / `onDegrade` |
+| staging（实验，随时改） | `StreamWriter`、`FrameObserver`、`fetch_frames` / `FramesRetrier`、`createArrowDecoder`、`retryState` / `onDegrade`、`PrefetchController` / `FrameWindow`（供 table 复用） |
 
 wire 口径（magic、小端、36 B 头、crc32 范围、12 B 前缀、codec 集合、`/frames` 语义）
 不属于可变 API，任何改动必须先改 ADR。
@@ -153,9 +157,9 @@ wire 口径（magic、小端、36 B 头、crc32 范围、12 B 前缀、codec 集
 Rust（`cargo test -p speed-stream`）：
 
 ```
-unittests src/lib.rs  29 passed
+unittests src/lib.rs  30 passed
 tests/golden.rs        4 passed
-合计                  33 passed
+合计                  34 passed
 ```
 
 回归（本轮未改动的协议/数据集）：
@@ -168,12 +172,12 @@ speedteam-dataset   22 passed
 TS（`pnpm test`，Node 22.23 + type stripping）：
 
 ```
-protocol-ts      3 passed
-decode-worker   14 passed
+protocol-ts      5 passed
+decode-worker   15 passed
 table           13 passed
 apps/web         4 passed
-stream-client   24 passed
-合计            58 passed
+stream-client   29 passed
+合计            66 passed
 ```
 
 其它：
@@ -189,7 +193,12 @@ golden 快照覆盖：
 - `frame_index` 从 0 起（规格草案写 1 起，按 ADR 冻结）；
 - 12 B 前缀 = 8 B hash + 4 B `uncompressed_len`；
 - SCHEMA/DATA/END 三帧完整字节（Rust 生成，TS 解析同一份 fixture）；
-- `stats_len = 0` 仍可解析。
+- `stats_len = 0` 仍可解析；
+- **payload_len 含 12 B 前缀**：`header.payload_len == payload.len()`，且
+  `PAYLOAD_PREFIX_LEN + 压缩体长度 == payload_len`；
+- **CRC32 覆盖前缀 + 压缩体**：Rust `crc32(payload)` 与 TS
+  `crc32Parts(payloadPrefixBytes(hash, uncompressedLen), compressed)` 均等于帧头 `crc32`；
+- **参数映射**：`/stream` 请求写 `from`，`/frames` 写 `offset`（均在客户端 URL 测试中断言）。
 
 ## 6. E2E 运行方式
 
@@ -243,3 +252,5 @@ cargo run -p speed-stream --example gen_fixtures
 9. **性能与 DX 指标未验收**：55 FPS、6 人 15 分钟接入等指标本轮不承诺。
 10. **服务端未切换到 SDK 的 `StreamWriter`**：继续复用 `crates/protocol` 的现有实现，避免影响已交付的 `/stream`。
 11. **`FrameConfig` 算法与 ADR 规划器并存**：SDK 按规格实现「超预算对半 / 低于 128 KB 翻倍」；服务端仍以 ADR §3.7 的列宽估算 + 预设吸附为准。
+12. **预取/窗口与 v0.4 文本冲突**：v0.4 §4.1/§4.3/§10 明确写「预取帧数与 ±3 帧窗口由业务/UI 侧实现，SDK 不内置」；
+    本轮按产品指令收进 SDK 内部（不暴露参数，零配置）。规格未改，建议产品在下一版修订该条，避免实现与文档相反。

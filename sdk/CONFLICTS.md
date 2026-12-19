@@ -18,7 +18,7 @@
 | 4 | crc32 覆盖范围 | 压缩后完整 payload（含 12 B 前缀） | 同（ADR §3.1/§3.2；`payload.rs` 对前缀+压缩体取 crc） | **一致** | 同口径 |
 | 5 | schema_hash 位置/算法 | SHA-256 前 8 B，u64 LE，位于 12 B 前缀，帧头内无 | 同（ADR §3.4） | **一致** | 服务端计算，客户端不透明比较 |
 | 6 | 12 B 前缀后 4 B 语义 | `meta: u32`「语义以 ADR §3.1 为准」 | ADR §3.2 明确为 `uncompressed_len`（`payload_len` 已含前缀） | **同义，措辞不精确** | 字段名用 `uncompressed_len`，另提供 `meta()` 别名；见 §1.1 |
-| 7 | codec 集合 / profile | plain/dictionary/delta，不含 RLE，v2 | 同（ADR §3.5；`CodecId` 1/2/3，4 为保留值） | **一致** | 对外只暴露三值，遇 rle/未知报错 |
+| 7 | codec 集合 / profile | plain/dictionary/delta，不含 RLE，v2 | 同（ADR §3.5；`CodecId` 1/2/3，4 为保留值） | **一致** | 数值 4/未知值在 Rust/TS 均硬报错，不降级 plain |
 | 8 | `SUPPORTED_SCHEMA_VERSIONS` | `[N]`，当前 `[1]`，不匹配 `SCS-SCHEMA-003` 硬失败 | ADR 只定义 `max_schema_version` 协商 + 409；TS 侧现无支持集常量 | **规格新增约束** | TS 包补 `SUPPORTED_SCHEMA_VERSIONS=[1]`，硬失败不降级 |
 | 9 | 帧类型枚举值 | `Data=0x01, Heartbeat=0x02, Error=0x03, End=0x04, Schema=0x05` | **`1=SCHEMA,2=DATA,3=HEARTBEAT,4=ERROR,5=END`**（ADR §3.1/§4.2，现有实现同） | **冲突（wire 破坏性）** | 保持 ADR/实现；规格 §2.2 需回改；见 §1.2 |
 | 10 | `frame_index` 起点 | 「从 1 开始，单调递增」 | **从 0 连续递增**（ADR §3.1/§3.3；`FrameWriter`、`/frames` 均为 0） | **冲突** | 保持 0 起；规格 §2.2 需回改；见 §1.3 |
@@ -32,7 +32,7 @@
 | 18 | Worker 分发 / 依赖锁定 | 独立 chunk + `workerUrl` 覆盖；SSR 不启动；`apache-arrow`/`fzstd` 直接依赖并锁精确版本，不设 peer | 现有 `decode-worker` 为 `^21.2.0`/`^0.1.1`；Worker 由 `apps/web` 用 `new URL('../worker/entry.ts')` 启动，无 `workerUrl` 入口 | **差异** | stream-client 自建 decoder chunk 与 `workerUrl`；自身依赖锁精确版本；`decode-worker` 仍为 caret（建议后续统一） |
 | 19 | `open({offset})` 与 `from` | 客户端参数 `offset` | `/stream` 查询参数为 `from` | **命名映射** | SDK 对外 `offset`，请求写 `from` |
 | 20 | 分帧算法 | 首帧 1000、预算 256–512 KB、超预算对半、低于 128 KB 翻倍、夹紧 [500,4000] | ADR §3.7 为「按列宽估算 + 吸附 UI 预设」，会话级一次；现服务端用 `dataset::FramePlanner` | **算法表述不同，非 wire** | SDK `FrameConfig` 按规格实现独立规划；服务端仍以 ADR 规划器为准 |
-| 21 | 预取 / ±3 帧窗口 | 默认 2/3 帧、±3 帧 | ADR §3.8 相同 | **一致** | 属 UI/消费侧，SDK 只暴露顺序帧与释放提示，不内置窗口 |
+| 21 | 预取 / ±3 帧窗口 | 默认 2/3 帧、±3 帧 | v0.4 §4.1/§4.3/§10：由业务/UI 侧实现，SDK 不内置 | **冲突（本轮按产品指令）** | 已收进 SDK 内部（2/3 帧、±3，零配置、不暴露参数）；规格文本待产品修订 |
 | 22 | 首帧 1,000、稳态 [500,4000] | 同 | 同（ADR §3.7） | **一致** | 帧头 `row_count` 为准 |
 | 23 | `payload_len` 含 12 B 前缀 | 是 | 是 | **一致** | — |
 | 24 | DX-1/2/3 验收 | 6 人 15 分钟等 | 无对应实现 | **本轮不可验收** | README 只写方法与现状，不承诺指标 |
