@@ -1,0 +1,29 @@
+{
+  "name": "@speedteam/table",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Speedteam \u865a\u62df\u6eda\u52a8\u8868\u683c\u4e0e\u5e27\u7f13\u5b58\uff08\u53ea\u4f9d\u8d56 protocol-ts\uff09",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./DataTableGrid.vue": "./src/DataTableGrid.vue"
+  },
+  "scripts": {
+    "typecheck": "vue-tsc -p tsconfig.json --noEmit",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@speedteam/protocol-ts": "workspace:*"
+  },
+  "peerDependencies": {
+    "vue": "^3.4.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3",
+    "vue": "^3.5.48",
+    "vue-tsc": "^3.4.3",
+    "@types/node": "^22.10.0"
+  }
+}
