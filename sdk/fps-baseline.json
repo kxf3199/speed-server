@@ -1,0 +1,45 @@
+{
+  "kind": "speedteam-fps-baseline",
+  "generatedAt": "2026-12-19T17:12:52.055Z",
+  "startedAt": "2026-12-19T17:12:45.391Z",
+  "baseUrl": "http://127.0.0.1:18089",
+  "chromePath": "/opt/google/chrome/chrome",
+  "headless": false,
+  "browserVersion": "157.0.8103.38",
+  "screens": 20,
+  "durationMs": 2000,
+  "rounds": [
+    {
+      "frameRows": 500,
+      "screens": 20,
+      "viewportPx": 768,
+      "distancePx": 15360,
+      "frames": 120,
+      "durationMs": 2005.5,
+      "intervalMs": {
+        "p50": 16.7,
+        "p95": 16.8,
+        "max": 16.8
+      },
+      "longFramesOver50ms": 0,
+      "avgFps": 59.84
+    },
+    {
+      "frameRows": 2000,
+      "screens": 20,
+      "viewportPx": 768,
+      "distancePx": 15360,
+      "frames": 120,
+      "durationMs": 2005.5,
+      "intervalMs": {
+        "p50": 16.7,
+        "p95": 16.8,
+        "max": 16.8
+      },
+      "longFramesOver50ms": 0,
+      "avgFps": 59.84
+    }
+  ],
+  "consoleErrors": [],
+  "root": "/workspace/speedteam"
+}
