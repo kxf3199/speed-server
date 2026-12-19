@@ -70,13 +70,15 @@ sudo cp deploy/nginx/speedteam.conf /etc/nginx/conf.d/speedteam.conf
 | --- | --- | --- |
 | 帧头 / 帧边界 | `protocol::frame` | 36 B 小端；MAGIC 逐字节；`frame_type` 原始 u16（0 非法、>=6 保留可跳过）；粘包/半包/1 字节切片；8 MiB 上限 |
 | 载荷前缀 / Zstd / CRC | `protocol::payload` | `[8B schema_hash][4B uncompressed_len]`；Zstd level 3；CRC32 覆盖前缀 + 压缩正文 |
-| SCHEMA payload | `protocol::schema` | `[4B len][schema message][4B stats_len][stats]`；hash 只取 schema message 段 SHA-256 前 8 B（u64 LE）；stats 不入 hash；metadata 确定性排序 |
-| DATA payload | `codec::profile` | `[DictionaryBatch...][RecordBatch]` 自包含；每帧新建 tracker；字典全量、id 顺序稳定 |
+| SCHEMA payload | `protocol::schema` | `[4B len][schema message][4B stats_len][stats]`；hash 只取 schema message 段 SHA-256 前 8 B（u64 LE）；stats 不入 hash；metadata 确定性排序 || DATA payload | `codec::profile` | `[DictionaryBatch...][RecordBatch]` 自包含；每帧新建 tracker；字典全量、id 顺序稳定 |
 | codec | `codec::{plain,dictionary,delta}` | profile v2；r1/r2/r3/r4 规则；delta 32/64 位约束用 i128 严格小于；编码期越界直接报错，不静默降级 |
 | ERROR / END / HEARTBEAT | `protocol::frame_body` | 统一 `encode_frame_body` / `decode_frame_body`；END reason 四值；HEARTBEAT 36 B 全零 |
 | 错误码三通道 | `protocol::error` | 客户端本地 / ERROR 帧（仅三码）/ HTTP 400·404·409·503·500；TS 自动生成 |
 | TS 类型 | `web/packages/protocol-ts` | FrameType/CodecId 数值联合 + 运行时常量；Error/End 由 ts-rs 生成；`wire/` 帧头与前缀；`view.ts` 逻辑类型、frameKey、schema-ready 列 |
 | 常量一致性 | `tests/envelope_constants.rs` / `test/generated.constants.test.ts` | Rust 与 TS 双侧断言编号 |
+
+> schema message 段 = 单条 Arrow IPC schema message（含 IPC continuation + metadata length），
+> 不含 SCHEMA 载荷外层的 4 B `schema_msg_len`；客户端与服务端对同一段字节取 hash。
 
 ### 协议常量
 
