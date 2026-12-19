@@ -4,7 +4,8 @@
  * 这些类型只描述 Worker → 主线程的结构，不产生运行时依赖。
  */
 
-import type { CodecId } from './generated/CodecId';
+/** 列 codec 名称（与 Field metadata `speedteam.codec` 一致；`rle` 不合法）。 */
+export type CodecName = 'plain' | 'dictionary' | 'delta';
 
 /** 逻辑类型（由物理承载推导，不在 schema 里存字符串）。 */
 export type LogicalType =
@@ -36,11 +37,28 @@ export interface LogicalTypeMeta {
   scale?: number;
 }
 
-/** `frameKey = schemaHash.toString(16)`。 */
+/**
+ * `frameKey = ${schema_hash.toString(16)}:${row_offset}:${row_count}`。
+ *
+ * 只传 schema hash 时退化为 hash 前缀，便于仅按 schema 定位的场景。
+ */
 export type FrameKey = string;
 
-export function makeFrameKey(schemaHash: bigint): FrameKey {
-  return schemaHash.toString(16);
+export function makeFrameKey(
+  schemaHash: bigint,
+  rowOffset?: number,
+  rowCount?: number,
+): FrameKey {
+  const prefix = schemaHash.toString(16);
+  if (rowOffset === undefined || rowCount === undefined) {
+    return prefix;
+  }
+  return `${prefix}:${rowOffset}:${rowCount}`;
+}
+
+/** frameKey 的 schema hash 前缀（含 `:`）。 */
+export function frameKeyPrefix(schemaHash: string): string {
+  return `${schemaHash}:`;
 }
 
 /** codec 规则编号，与 stats.rule 一致。 */
@@ -57,18 +75,19 @@ export interface SchemaColumnStats {
 export interface SchemaReadyColumn {
   index: number;
   name: string;
-  codec: CodecId;
+  codec: CodecName;
   rule?: CodecRule;
   logicalType: LogicalType;
   typeMeta?: LogicalTypeMeta;
   stats?: SchemaColumnStats;
 }
 
-/** 主线程拿到的列视图；dictionary 列应物化为同长度数组。 */
+/** 主线程拿到的列视图；dictionary 列物化为同长度的 `utf8` 或 values。 */
 export interface ColumnView {
   name: string;
   logicalType: LogicalType;
   typeMeta?: LogicalTypeMeta;
+  codec: CodecName;
   values:
     | Int8Array
     | Int16Array
@@ -82,6 +101,10 @@ export interface ColumnView {
     | Float64Array
     | Uint8Array[]
     | null;
-  /** 1 = 有效，0 = null；长度必须与 values 一致。 */
+  /** Utf8 / dictionary<Utf8> 的物化视图：offsets 长度 = 行数 + 1。 */
+  utf8?: { offsets: Int32Array; bytes: Uint8Array };
+  /** 不展开列的原始缓冲（decimal128/256、float16、binary 等）。 */
+  raw?: { buffers: ArrayBuffer[]; validity?: ArrayBuffer };
+  /** 1 = 有效，0 = null；长度必须与 values / 行数一致。 */
   validity?: Uint8Array | null;
 }

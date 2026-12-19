@@ -5,7 +5,7 @@
  * 并断言 `< 2^53`，禁止直接做位运算；未使用字段读取方忽略。
  */
 
-import type { FrameType } from '../generated/FrameType';
+import type { FrameType } from '../generated/FrameType.js';
 
 export const PROTOCOL_VERSION = 1;
 export const FRAME_HEADER_LEN = 36;
