@@ -13,6 +13,7 @@ arrow = { workspace = true }
 parquet = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+zstd = { workspace = true }
 
 [[bin]]
 name = "bench-report"
@@ -21,3 +22,7 @@ path = "src/bin/bench_report.rs"
 [[bin]]
 name = "gen-fixture"
 path = "src/bin/gen_fixture.rs"
+
+[[bin]]
+name = "opt-report"
+path = "src/bin/opt_report.rs"

@@ -1,0 +1,110 @@
+{
+  "dataset": "sales-5m",
+  "screens": 20,
+  "durationMs": 2000,
+  "browserVersion": "157.0.8103.38",
+  "network": {
+    "method": "cdp-Network.emulateNetworkConditions",
+    "profile": "A 档 100 Mbps / 30 ms RTT",
+    "downloadBytesPerSecond": 13107200,
+    "latencyMs": 30,
+    "note": "tc netem 不可用（无 NET_ADMIN / 无 tc 二进制），与内核 netem 存在差异"
+  },
+  "environment": {
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+    "hardwareConcurrency": 5,
+    "crossOriginIsolated": false,
+    "webglRenderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "rafMedianMs": 16.700000000000045,
+    "refreshHzEstimate": 59.88023952095792
+  },
+  "note": "同一会话内按顺序跑两轮；后跑的一轮因缓存/预热稳定快 60~80 ms，首屏差异因此不可归属到帧行数",
+  "runs": [
+    {
+      "order": "2000,4000",
+      "rounds": [
+        {
+          "frameRows": 2000,
+          "firstScreenMs": 366,
+          "navigation": {
+            "responseStartMs": 33,
+            "domContentLoadedMs": 152.80000000074506,
+            "loadMs": 154.30000000074506,
+            "transferredBytes": 715
+          },
+          "frames": 122,
+          "p50": 16.699999999999818,
+          "p95": 16.800000000000182,
+          "p99": 16.800000000000182,
+          "max": 16.800000000000182,
+          "avgFps": 59.83676924963702,
+          "overBudgetRatio": 0.4793388429752066,
+          "longTaskCount": 0,
+          "longTaskTotalMs": 0
+        },
+        {
+          "frameRows": 4000,
+          "firstScreenMs": 287,
+          "navigation": {
+            "responseStartMs": 34.69999999925494,
+            "domContentLoadedMs": 97,
+            "loadMs": 97.30000000074506,
+            "transferredBytes": 300
+          },
+          "frames": 121,
+          "p50": 16.699999999999818,
+          "p95": 16.800000000000182,
+          "p99": 16.800000000000182,
+          "max": 16.800000000000182,
+          "avgFps": 59.838436222200045,
+          "overBudgetRatio": 0.49166666666666664,
+          "longTaskCount": 0,
+          "longTaskTotalMs": 0
+        }
+      ]
+    },
+    {
+      "order": "4000,2000",
+      "rounds": [
+        {
+          "frameRows": 4000,
+          "firstScreenMs": 356,
+          "navigation": {
+            "responseStartMs": 33.20000000111759,
+            "domContentLoadedMs": 147.40000000037253,
+            "loadMs": 149.5,
+            "transferredBytes": 715
+          },
+          "frames": 122,
+          "p50": 16.699999999999818,
+          "p95": 16.800000000000182,
+          "p99": 16.800000000000182,
+          "max": 16.800000000000182,
+          "avgFps": 59.83676924963701,
+          "overBudgetRatio": 0.4628099173553719,
+          "longTaskCount": 0,
+          "longTaskTotalMs": 0
+        },
+        {
+          "frameRows": 2000,
+          "firstScreenMs": 294,
+          "navigation": {
+            "responseStartMs": 31.700000001117587,
+            "domContentLoadedMs": 90.40000000037253,
+            "loadMs": 90.70000000111759,
+            "transferredBytes": 300
+          },
+          "frames": 120,
+          "p50": 16.700000000000273,
+          "p95": 16.800000000000182,
+          "p99": 16.800000000000182,
+          "max": 33.40000000000009,
+          "avgFps": 59.33682373472949,
+          "overBudgetRatio": 0.5294117647058824,
+          "longTaskCount": 0,
+          "longTaskTotalMs": 0
+        }
+      ]
+    }
+  ]
+}

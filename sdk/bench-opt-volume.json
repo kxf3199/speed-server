@@ -1,0 +1,19 @@
+{
+  "dataset": "sales-5m",
+  "rows": 40000,
+  "sampledAt": "2026-12-19T17:58:42.526Z",
+  "runs": [
+    {
+      "frameRows": 4000,
+      "pages": 10,
+      "streamBytes": 2071093,
+      "bytesPerRow": 51.777325
+    },
+    {
+      "frameRows": 2000,
+      "pages": 20,
+      "streamBytes": 2201060,
+      "bytesPerRow": 55.0265
+    }
+  ]
+}

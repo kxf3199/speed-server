@@ -1233,6 +1233,7 @@ dependencies = [
  "serde",
  "serde_json",
  "speedteam-protocol",
+ "zstd 0.13.6",
 ]
 
 [[package]]

@@ -107,3 +107,11 @@ cp /tmp/sales-small.parquet fixtures/sales.parquet
 2. 首屏的网络条件是 CDP 模拟而非 netem，偏乐观；如验收环境有 NET_ADMIN，建议用 `tc qdisc add dev lo root netem rate 100mbit delay 15ms` 复核。
 3. 60 Hz 下无法给出「144 Hz 余量」，只能给帧预算与 longtask；如需帧时间余量，建议在 144 Hz 真机跑 `bench-5m-net.mjs`。
 4. 体积对比的 JSON gzip 为整体压缩，与线上分块 gzip 有差异（通常线上更大）。
+
+## 八、后续：体积优化对照实验
+
+体积不达标（2,071,093 B = gzip 66.98%）后的逐项优化实验见 [OPTIMIZATION.md](OPTIMIZATION.md)：
+命中率归因、Zstd 3/6/9/19、帧行数 2000/4000、载荷冗余、组合场景。
+结论：冻结项内无可落地收益；zstd 19 + 4 项结构变更实测 1,443,464 B（46.69%），
+全部需要 profile v3 / 协议变更，本轮只出提案。
+
