@@ -96,7 +96,7 @@ sudo cp deploy/nginx/speedteam.conf /etc/nginx/conf.d/speedteam.conf
 | ERROR / END / HEARTBEAT | `protocol::frame_body` | 统一 `encode_frame_body` / `decode_frame_body`；END reason 四值；HEARTBEAT 36 B 全零 |
 | 错误码三通道 | `protocol::error` | 客户端本地 / ERROR 帧（仅三码）/ HTTP 400·404·409·503·500 |
 | TS 类型 | `web/packages/protocol-ts` | FrameType/CodecId 数值联合 + 运行时常量；Error/End 由 ts-rs 生成；`wire/` 与 `view.ts` |
-| `/stream` | `server::routes::stream` + `server::stream` | chunked；首帧 1,000；会话级固定帧行数；`frame_index` 连续、`row_offset` 首尾相接；容量 2 通道背压；编码在阻塞池（`SPEEDTEAM_BLOCKING_THREADS`，默认 4）；并发上限 `SPEEDTEAM_MAX_CONCURRENT_STREAMS`（默认 4，排队超 5 s 回 503） |
+| `/stream` | `server::routes::stream` + `server::stream` | chunked；首帧 1,000；会话级固定帧行数；`frame_index` 连续、`row_offset` 首尾相接；容量 2 通道背压；编码在阻塞池（`SPEEDTEAM_BLOCKING_THREADS`，默认 2）；并发上限 `SPEEDTEAM_MAX_CONCURRENT_STREAMS`（默认 8，排队超 5 s 回 503） |
 | `/frames` | `server::routes::frames` | SCHEMA 可选 + 单 DATA + END；hash 命中省 SCHEMA；越界/空集只发 END |
 | 响应头 | `server::routes::error` | `X-Speedteam-{Schema-Hash,Schema-Version,Codec-Profile,Rows-Total,Row-Offset}`、`X-Accel-Buffering: no`、`Cache-Control: no-store` |
 | 会话规划 | `dataset::planner` | 请求值 > `SPEEDTEAM_FRAME_ROWS` > 按**物理**列宽估算：默认 4,000 起算，估算 > 1 MB 才按 4,000→2,000→1,000→500 下调，夹在 [500, 4,000]；首帧固定 1,000；`/frames` 默认 2,000 |
@@ -157,8 +157,9 @@ SCHEMA + stats 解析（`stats_len=0` 与 codec/rule 映射）、真实 5,000 �
 3. **写超时**：`SPEEDTEAM_STREAM_WRITE_TIMEOUT` 已解析，但 chunked body 的 socket 写阻塞未做
    300 s 主动超时（依赖客户端断开与 hyper 背压）；慢消费者指标留待 M4。
 4. **MAX_PAYLOAD_BYTES**：协议固定 8 MiB，`SPEEDTEAM_MAX_PAYLOAD_BYTES` 尚未做成运行时配置。
-5. **Zstd 分级回退**：v3 分级（前 3 帧 L6、其后 L19）实测 53.32%，未达 50% 门槛，
-   默认稳态级别已回退 L6（`SPEEDTEAM_ZSTD_STEADY_LEVEL=19` 可恢复），见 `sdk/BENCH-PROFILE-V3.md`。
+5. **Zstd 分级默认关闭**：生产默认 L6（体积 60.60%，门槛 65%，已冻结）；L19 分级保留为
+   「带宽受限模式」（`SPEEDTEAM_ZSTD_STEADY_LEVEL=19`，体积 53.32%，编码 P95 112~116 ms）。
+   50% 目标转 v4 备选，触发条件见 `sdk/BENCH-PROFILE-V3.md` §七。
 6. **前端范围**：`/api/v1` JSON 最终兜底未接线（M5）；页面固定数据集 `sales`，无数据集切换 UI；
    数字字典列展开为 `Float64Array`，`LargeUtf8`/`Binary`/`Decimal`/`Float16` 只保留 `raw` 缓冲渲染；
    未做 WASM 解码对照（M4）。

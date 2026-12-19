@@ -1,111 +1,182 @@
-# profile v3 验收重跑（ADR v1.5 口径）
+# profile v3 正式留档（L6 默认，阈值 65%，ADR v1.6）
 
 - 日期：2026-12-20
-- 口径：ADR-0001 v1.5 §3.5.3 / §3.7 / §7.5 / §8.2；体积阈值 40% → **50%**，gzip JSON 基线不变
-- 原始数据：[bench-stream-v3.json](bench-stream-v3.json)（分级）、[bench-stream-v3-fallback-l6.json](bench-stream-v3-fallback-l6.json)（回退）、
-  [bench-net-v3.json](bench-net-v3.json)（首屏/FPS）、[opt-report-v3.json](opt-report-v3.json)（编码耗时与逐列）
-- 复现：`scripts/bench-stream-volume.mjs`（新增）、`scripts/bench-5m-net.mjs`、`crates/bench/src/bin/opt_report.rs`
+- 口径：**ADR-0001 v1.6** §3.5.3 / §3.7 / §7.5 / §8.2；**体积门槛 65%**（50% 转 v4 备选）
+- 默认配置：全 **L6**（`SPEEDTEAM_ZSTD_STEADY_LEVEL=6`，分级默认关闭）、**并发 8**（`SPEEDTEAM_MAX_CONCURRENT_STREAMS=8`）、
+  **阻塞池 2**（`SPEEDTEAM_BLOCKING_THREADS=2`）
+- 原始数据：[bench-stream-v3-l6-final.json](bench-stream-v3-l6-final.json)（正式留档）、
+  [bench-net-v3.json](bench-net-v3.json)（首屏/FPS）、[opt-report-v3.json](opt-report-v3.json)（编码耗时）、
+  分级对照 [bench-stream-v3.json](bench-stream-v3.json) 与 [bench-stream-v3-fallback-l6.json](bench-stream-v3-fallback-l6.json)
+- 复现：`scripts/bench-stream-volume.mjs`、`scripts/bench-5m-net.mjs`、`crates/bench/src/bin/opt_report.rs`
 
-## 结论：v3 三项指标里体积不达标 → 已回退 L6
+## 一、结论：三项指标全部通过，冻结
 
-| 指标 | 门槛 | 分级实测（L6×3 + L19） | 回退实测（全 L6） | 判定 |
-| --- | --- | --- | --- | --- |
-| 体积（41,000 行窗口） | ≤50% | 1,689,804 B = **53.32%** | 1,920,492 B = **60.60%** | **不达标** |
-| 首屏 P50 / P95 | ≤600 / ≤1,000 ms | 371 / 384 ms（前 3 帧同为 L6，两档一致） | 371 / 384 ms | 达标 |
-| 滚动 FPS（20 屏） | ≥55 | 59.84（min 59.84） | 59.84（min 59.84） | 达标 |
-| 补帧间隔 P95 | ≤400 ms | 130.3 ms | 40.2 ms | 达标 |
-| 单帧编码耗时 P95 | 记录项 | L19 115.94 ms / L6 7.47 ms | 7.47 ms | — |
+| 指标 | 门槛 | 实测（5 轮） | 判定 |
+| --- | --- | --- | --- |
+| 体积（41,000 行窗口） | ≤65% | 1,920,492 B = **60.60%**（P95 同值） | **通过** |
+| 首屏 P50 / P95 | ≤600 / ≤1,000 ms | **360 / 379 ms** | 通过 |
+| 滚动 FPS | ≥55 | **59.34 ~ 59.84**（P50 59.84） | 通过 |
+| longtask | 记录项 | **0 个 / 0 ms**（5 轮） | — |
+| 补帧间隔 P95 | ≤400 ms | **41.02 ms**（5 轮最大） | 通过 |
+| 单帧编码 P95（L6） | 记录项 | **7.61 ms**（P50 7.45） | — |
 
-按产品第 5 条：体积不达标即**回退 L6**（`SPEEDTEAM_ZSTD_STEADY_LEVEL` 默认改为 6），
-并如实记录未达标；回退后体积 60.60%，仍高于 50%，但已比 v2 的 66.98% 低 6.4 个百分点
-（收益来自字典键宽 + 稳态 4,000 行，不来自分级）。
+50% 目标本期不追：分级（前 3 帧 L6 + L19）实测 53.32%，纯 L19 也只有 51.09%，
+缺口在浮点列编码，转 v4 备选（见 §七）。
 
-## 一、v3 实现范围
+## 二、正式留档数据（L6 默认，5 轮）
 
-| 项 | 实现 |
-| --- | --- |
-| 默认帧行数 | `/stream` 会话默认 4,000（起算值兼上限）；按物理列宽估算，> 1 MB 才按 4,000→2,000→1,000→500 下调；硬界 [500, 4,000]；**首帧固定 1,000** |
-| `/frames` | 请求默认 2,000，Zstd 固定 L6 |
-| Zstd 分级 | `/stream` 前 3 帧 L6、第 4 帧起 L19；级别经 `ZSTD_LEVEL` / `ZSTD_LEVEL_BULK` 单一来源下发，可被 §8.2 环境变量覆盖 |
-| 字典键宽 | 按样本基数：≤127 → Int8、≤32,767 → Int16、其余 Int32；物理承载仍是原生 Arrow `Dictionary<K, T>`，每帧自包含（`isDelta=false`） |
-| 阻塞池 | 生产者在 `spawn_blocking` 内编码（L19 不占 async reactor），`max_blocking_threads` = `SPEEDTEAM_BLOCKING_THREADS`（默认 4） |
-| 并发上限 | `SPEEDTEAM_MAX_CONCURRENT_STREAMS`（默认 4），许可随响应体释放，排队超 5 s 回 503 |
-| 版本同步 | `CODEC_PROFILE_VERSION = 3`、`x-speedteam-codec-profile: v3`、SCHEMA 元数据 profile=3、SDK/TS 校验与错误文案、golden 与 worker fixture 全部重生成 |
-| 未做 | 跨帧字典复用、Int32 收窄、文本前缀 delta（v4 备选，未加配置项/开关/代码） |
+### 体积
 
-数据实测：首帧 1,000 行；其后 4,000 行（估算 4,000 行 ≈ 720 KB ≤ 1 MB，不触发下调）；
-窗口 41,000 行 = 1,000 + 10×4,000，共 11 个 DATA 帧 + END。
+| 轮次 | 1 | 2 | 3 | 4 | 5 | 中位 / P95 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 字节 | 1,920,492 | 1,920,492 | 1,920,492 | 1,920,492 | 1,920,492 | 1,920,492 / 1,920,492 |
+| 占 gzip | 60.60% | 60.60% | 60.60% | 60.60% | 60.60% | **60.60%** |
 
-## 二、体积（5 轮）
+- 窗口：41,000 行 = 首帧 1,000 + 10×4,000；11 个 DATA 帧 + END + SCHEMA（累计传输字节含 36 B 帧头 + 12 B 前缀 + Zstd 体）。
+- gzip 基线：同 41,000 行 JSON 22,509,439 B → `gzip -9` **3,169,172 B**；每行压缩 46.84 B。
+- 5 轮完全一致（确定性编码），P95 无统计含义，按要求给出。
 
-同一 41,000 行窗口，两侧行数一致（基线重新生成：JSON 22,509,439 B → `gzip -9` **3,169,172 B**）。
-取整 5 轮，5 轮字节完全相同（服务端确定性编码），故 P95 = 中位。
-
-| 配置 | 每轮字节 | 中位 / P95 | 占 gzip | 每行 |
-| --- | --- | --- | --- | --- |
-| v3 分级（L6×3 + L19） | 1,689,804 ×5 | 1,689,804 / 1,689,804 | **53.32%** | 41.21 B |
-| **回退（全 L6，当前默认）** | 1,920,492 ×5 | 1,920,492 / 1,920,492 | **60.60%** | 46.84 B |
-| v2 基线（4000 行、L3、Int32 键） | 2,071,093 | — | 66.98% | 51.78 B |
-
-分项对照（离线同链路，4 万行 10 帧、含 SCHEMA/END）：
-
-| 配置 | 字节 | 占 40k gzip（3,091,849） |
-| --- | --- | --- |
-| v2（L3 + Int32 键） | 2,070,074 | 66.95% |
-| v3 结构（窄键 + 4000 行）@L3 | 1,954,709 | 63.22% |
-| v3 结构 @L6 | 1,863,297 | 60.27% |
-| v3 结构 @L19 | 1,579,687 | 51.09% |
-
-窄键收益 = 2,070,074 − 1,954,709 = **115,365 B（−5.6%）**；L19 再降 274,610 B。
-即使全 L19（不设分级）也只有 51.09%，仍差 1.09 个百分点——这是 50% 未达成的根因，
-与分级策略无关。
-
-## 三、首屏与 FPS（5 轮，A 档 100 Mbps / 30 ms）
+### 首屏（A 档 100 Mbps / 30 ms）
 
 | 轮次 | 1 | 2 | 3 | 4 | 5 | P50 | P95 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 首屏 ms | 355 | 372 | 384 | 371 | 350 | **371** | **384** |
-| FPS | 59.84 | 59.84 | 59.84 | 59.84 | 59.84 | 59.84 | — |
-| longtask | 0 | 0 | 0 | 0 | 0 | — | — |
+| 首屏 ms | 379 | 345 | 365 | 360 | 355 | **360** | **379** |
 
-首屏只受前 3 帧影响（分级下也是 L6），因此回退与否不改变首屏；FPS 被 60 Hz vsync 锁在 59.84，
-无 longtask、无 >50 ms 卡顿（环境：Chrome 157、SwiftShader、5 vCPU，非 §8 基线）。
+### 滚动 FPS / 帧预算（20 屏，60 Hz、无 GPU）
 
-## 四、补帧间隔（新增指标）
+| 轮次 | 1 | 2 | 3 | 4 | 5 |
+| --- | --- | --- | --- | --- | --- |
+| 平均 FPS | 59.84 | 59.84 | 59.34 | 59.34 | 59.84 |
+| rAF p95 | 16.8 | 16.8 | 16.8 | 16.8 | 16.8 |
+| rAF max | 16.8 | 16.8 | 33.4 | 33.4 | 16.8 |
+| longtask | 0 | 0 | 0 | 0 | 0 |
 
-从 `/stream` 读取窗口，统计**稳态 DATA 帧到达间隔**（去掉首帧，含网络与编码时间）：
+2 轮各出现 1 次 33.4 ms（= 2 个 vsync 周期，掉一帧），无 >50 ms、无 longtask；
+fps 下限 59.34 高于 55 门槛。
 
-| 配置 | 各轮 P95（ms） | 最大 P95 |
-| --- | --- | --- |
-| v3 分级 | 125.0 / 128.5 / 122.6 / 130.3 / 119.4 | **130.3** |
-| 回退 L6 | 36.3 / 38.1 / 38.8 / 36.9 / 40.2 | **40.2** |
+### 补帧间隔 P95（`/stream` 稳态 DATA 帧到达间隔）
 
-L19 的 P95 是 L6 的 3.2 倍，但都在 400 ms 门槛内。
+| 轮次 | 1 | 2 | 3 | 4 | 5 | 最大 |
+| --- | --- | --- | --- | --- | --- | --- |
+| P95 ms | 36.90 | 41.02 | 36.39 | 33.84 | 37.83 | **41.02** |
 
-## 五、单帧编码耗时（离线同链路，4,000 行 × 30 列，5 vCPU）
+### 单帧编码耗时（4,000 行 × 30 列，5 vCPU，离线同链路）
 
-| 级别 | P50 | P95 | 均值 | 说明 |
+| 级别 | P50 | P95 | 字节（4 万行 10 帧） | 用途 |
 | --- | --- | --- | --- | --- |
-| L3 | 3.96 ms | 4.12 ms | 3.99 ms | v2 口径 |
-| L6 | 7.42 ms | **7.47 ms** | 7.42 ms | 回退后线上值 |
-| L9 | 10.43 ms | 16.59 ms | 11.61 ms | — |
-| L19 | 99.03 ms | **115.94 ms** | 100.74 ms | 单帧 116 ms，5M 全量约 2.4 分钟/流 |
+| L3 | 4.01 ms | 4.38 ms | 1,954,709 | v2 口径对照 |
+| **L6（默认）** | **7.45 ms** | **7.61 ms** | 1,863,297 | 生产默认 |
+| L9 | 10.48 ms | 17.29 ms | 1,834,176 | — |
+| L19 | 97.51 ms | 110.73 ms | 1,579,687 | 带宽受限模式 |
 
-L19 在阻塞池执行（`spawn_blocking`），不占 async reactor；但单帧 116 ms 意味着 4,000 行/帧下
-稳态吞吐约 34k 行/s，这是 v3 未能作为默认配置的另一条理由。
+同机多轮测得 L6 P95 7.47~12.53 ms、L19 P95 110.73~115.94 ms（负载抖动）；本表为 v1.6 留档轮。
 
-## 六、判定与后续
+## 三、口径与环境
 
-1. **体积 53.32% > 50%** → 按产品第 5 条回退 L6，线上默认 `SPEEDTEAM_ZSTD_STEADY_LEVEL=6`，
-   保留 `=19` 作为恢复分级的开关（代码保留分级通道，仅默认值改为 6）。
-2. 首屏 / FPS / 补帧间隔三项达标，回退后更宽松（补帧间隔 P95 40.2 ms）。
-3. 未达 50% 的缺口在数据本身：本 fixture 5 个浮点列占压缩后 35.5%（r1 强制 plain + 8 B 定宽）。
-   要过 50% 需要动 r1 或换 codec，超出 v3 范围，列入 v4 讨论（与跨帧字典、Int32 收窄、文本前缀 delta 一起）。
-4. ADR v1.5 若后续调整阈值或 fixture 分布，重跑 `bench-stream-volume.mjs` + `bench-5m-net.mjs` 即可。
+| 项 | 值 |
+| --- | --- |
+| 体积 | 压缩帧累计（36 B 头 + 12 B 前缀 + Zstd 体，SCHEMA/DATA/END 全算）；41,000 行、30 列；对比同数据 JSON `gzip -9` |
+| 首屏 | 请求发出 → 首个可渲染单元格；CDP `Network.emulateNetworkConditions` 100 Mbps / 30 ms |
+| FPS | 20 屏（14,000 px）线性滚动 2 s；rAF 间隔 p50/p95/p99/max、平均 FPS、longtask |
+| 浏览器 | Chrome 157.0.8103.38（系统 `/opt/google/chrome`） |
+| GPU | 无，SwiftShader（Vulkan 1.3 Subzero） |
+| 刷新率 | 60 Hz（rAF 中位 16.7 ms） |
+| CPU / 内存 | 5 vCPU（Xeon 8582C）/ 9.8 GiB |
+| 服务 | `target/release/speedteam-server`，`SPEEDTEAM_DATA_ROOT=fixtures`，v1.6 默认配置（steady=L6、并发 8、阻塞池 2） |
+| 前端 | `@speedteam/web` + `vite preview`（18089，`/api` → 18088） |
+| 数据 | `sales` = 5,000,000 行 × 30 列 |
 
-## 七、限制
+非 §8 验收环境（Chrome 131、8 vCPU/16 GB、真 GPU、144 Hz），本留档为本机实测，未冒充基线。
 
-1. 非 §8 验收环境：Chrome 157（非 131）、无 GPU（SwiftShader）、60 Hz、5 vCPU / 9.8 GiB。
-2. 首屏网络为 CDP 模拟，无 NET_ADMIN；同一会话内后跑一轮快 60~80 ms，本轮 5 次运行顺序固定。
-3. 体积 5 轮完全一致（确定性编码），P95 无统计意义但按要求给出。
-4. 编码耗时为离线同函数测量（`build_frame_batch + Arrow IPC + zstd`），不含 HTTP 写出与客户端解码。
+## 四、v3 实现范围（已冻结）
+
+| 项 | 实现 |
+| --- | --- |
+| 帧行数 | `/stream` 会话默认 4,000（起算值兼上限）；按物理列宽估算，> 1 MB 才 4,000→2,000→1,000→500 下调；硬界 [500, 4,000]；**首帧固定 1,000** |
+| `/frames` | 请求默认 2,000，Zstd 固定 L6 |
+| Zstd | `/stream` 前 3 帧 L6、第 4 帧起 `STEADY_LEVEL`；**默认 6，分级关闭**；`SPEEDTEAM_ZSTD_{BOOTSTRAP,STEADY}_LEVEL` 覆盖 |
+| 字典键宽 | 样本基数 ≤127 → Int8、≤32,767 → Int16、其余 Int32；原生 Arrow `Dictionary<K,T>`，每帧自包含（`isDelta=false`）；声明宽度与帧承载同源，超基数报 INTERNAL_ERROR |
+| 阻塞池 | 编码在 `spawn_blocking`；`max_blocking_threads = SPEEDTEAM_BLOCKING_THREADS`（**默认 2**） |
+| 并发上限 | `SPEEDTEAM_MAX_CONCURRENT_STREAMS`（**默认 8**），许可随响应体释放，排队超 5 s 回 503 |
+| 版本 | `CODEC_PROFILE_VERSION=3`、`x-speedteam-codec-profile: v3`、golden 与 worker fixture 重生成 |
+| 未做 | 跨帧字典复用、Int32 收窄、文本前缀 delta（v4 备选，无配置项/开关/代码） |
+
+## 五、与 v2 的对比（同 4 万行 10 帧，离线同链路）
+
+| 配置 | 字节 | 占 40k gzip | 说明 |
+| --- | --- | --- | --- |
+| v2（L3 + Int32 键 + 2000 行档） | 2,070,074 | 66.95% | 旧基线 |
+| v3 结构 @L3 | 1,954,709 | 63.22% | 窄键收益 −115,365 B（−5.6%） |
+| **v3 结构 @L6（默认）** | 1,863,297 | **60.27%** | 生产配置 |
+| v3 结构 @L19 | 1,579,687 | 51.09% | 带宽模式，仍 >50% |
+
+## 六、带宽受限模式（L19，默认关闭）
+
+| 项 | 值 |
+| --- | --- |
+| 开启方式 | `SPEEDTEAM_ZSTD_STEADY_LEVEL=19`（前 3 帧仍 L6，保首屏） |
+| 体积 | 1,689,804 B / 41,000 行 = 53.32%（比默认省 230,688 B，−12.0%） |
+| 编码 P95 | **110.7 ~ 115.9 ms/帧**（4,000 行），吞吐约 34k 行/s |
+| 补帧间隔 P95 | 130.3 ms（默认 41.0 ms） |
+| 并发余量 | 默认 `SPEEDTEAM_MAX_CONCURRENT_STREAMS=8`，但阻塞池只有 2 线程，L19 下实际并行编码为 2；8 路同时进入会产生排队（单帧 100+ ms） |
+| 首屏 | 与默认一致（前 3 帧同为 L6）：P50/P95 360/379 ms |
+| 适用 | 带宽受限、可接受单帧 100+ ms 编码与更低并发上限的场景；**不作生产默认** |
+
+## 七、50% 目标转 v4 备选（触发条件）
+
+本期不做自定义浮点 codec。转 v4 的触发条件（全部满足才评估）：
+
+1. 浮点列编码（Gorilla/XOR 或 float dictionary）在**代表性真实数据**上实测收益 ≥ 8 个百分点（以 60.60% 为起点）；
+2. 收益可归因到浮点列本身（逐列字节对照），不是改变基线数据分布带来的；
+3. 客户端解码复杂度与内存预算可控（Gorilla 需随机访问支持，否则破坏虚拟滚动）。
+
+现状证据：本 fixture 的 5 个浮点列占压缩后 35.5%，r1 强制 plain + 8 B 定宽；
+即使全程 L19 也只有 51.09%，仅靠 Zstd 级别补不上 11 个点。
+
+同时列入 v4 备选（本轮均未实现）：跨帧字典复用（可回收 57 KB/10 帧@L6）、字典键宽进一步收窄（已做）、
+Int32→Int16 收窄、文本前缀 delta。
+
+## 八、已知局限
+
+1. **fixture 浮点分布均匀**：4 列 Float64 + 1 列 Float32 均匀随机，几乎不可压缩，占压缩后 35.5%。
+   真实业务数据通常有重复/量化特征，换成真实数据后 60.60% 会变化（预期更好），
+   **本期基线不替换、测试口径不改**；真实数据复测归 v4 评估。
+2. 非 §8 验收环境：Chrome 157、无 GPU（SwiftShader）、60 Hz、5 vCPU / 9.8 GiB。
+3. 首屏网络为 CDP 模拟（无 NET_ADMIN / tc），偏乐观。
+4. 体积 5 轮完全一致（确定性编码），P95 无统计含义。
+5. 编码耗时为离线同函数测量（`build_frame_batch + Arrow IPC + zstd`），不含 HTTP 写出与客户端解码。
+6. 50% 目标未达成（当前 60.60%），本留档以 65% 门槛判定通过，差额已在 §七 列明触发条件。
+7. 并发 8 / 阻塞池 2 只做了单流测量，未压 8 路并发；并发上限的排队行为（5 s 超时回 503）仅有单测覆盖。
+
+## 九、命令（可复现）
+
+```bash
+# 大 fixture 顶替同名 sales
+cp fixtures/sales.parquet /tmp/sales-small.parquet
+cp fixtures/sales-5m.parquet fixtures/sales.parquet
+
+# 默认配置启动（steady=L6、并发 8、阻塞池 2）
+SPEEDTEAM_DATA_ROOT=$PWD/fixtures SPEEDTEAM_BIND=0.0.0.0:18088 ./target/release/speedteam-server
+
+# 体积 + 补帧间隔（5 轮，41,000 行窗口）
+ROWS=41000 ROUNDS=5 GZIP_BASELINE=3169172 \
+  OUT=sdk/bench-stream-v3-l6-final.json node scripts/bench-stream-volume.mjs
+
+# 41,000 行 gzip 基线（同生成器、同字段）
+./target/release/gen-fixture --rows 41000 --out /tmp/41k.parquet \
+  --json-out /tmp/41k.json --json-sample 41000
+gzip -9 -c /tmp/41k.json > /tmp/41k.json.gz
+
+# 首屏 P50/P95 + FPS + longtask（跑 5 次取分位）
+for i in 1 2 3 4 5; do ROWS=4000 OUT=/tmp/net-$i.json DISPLAY=:99 \
+  CHROME_PATH=/opt/google/chrome/chrome \
+  PLAYWRIGHT_MODULE=/home/trae/.npm/_npx/e41f203b7505f1fb/node_modules/playwright/index.mjs \
+  node scripts/bench-5m-net.mjs; done
+
+# 编码耗时 P50/P95（逐级别）
+./target/release/opt-report --path fixtures/sales-5m.parquet --rows 40000 --page 4000 \
+  --out sdk/opt-report-v3.json
+
+# 还原
+cp /tmp/sales-small.parquet fixtures/sales.parquet
+```
