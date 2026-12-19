@@ -51,7 +51,7 @@ function concat(left: Uint8Array, right: Uint8Array): Uint8Array {
 }
 
 export class FrameStreamParser {
-  private buffer = new Uint8Array(0);
+  private buffer: Uint8Array = new Uint8Array(0);
   private expectedFrameIndex = 0;
   private readonly enforceOrder: boolean;
 
@@ -102,7 +102,7 @@ export class FrameStreamParser {
       const payload = this.buffer.slice(
         FRAME_HEADER_LEN + PAYLOAD_PREFIX_LEN,
         FRAME_HEADER_LEN + header.payloadLen,
-      ).buffer;
+      ).buffer as ArrayBuffer;
       if (this.enforceOrder && header.frameType === 2) {
         if (header.frameIndex !== this.expectedFrameIndex) {
           throw new SdkError(
