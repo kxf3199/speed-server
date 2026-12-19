@@ -1,0 +1,55 @@
+{
+  "codecProfileVersion": 2,
+  "columns": [
+    {
+      "codec": "delta",
+      "name": "id",
+      "nullable": false
+    },
+    {
+      "codec": "dictionary",
+      "name": "region",
+      "nullable": true
+    },
+    {
+      "codec": "plain",
+      "name": "amount",
+      "nullable": true
+    }
+  ],
+  "rowCount": 6,
+  "rows": [
+    {
+      "amount": 1.5,
+      "id": 0,
+      "region": "cn-east"
+    },
+    {
+      "amount": 2.5,
+      "id": 1,
+      "region": "cn-east"
+    },
+    {
+      "amount": 3.5,
+      "id": 2,
+      "region": "us-west"
+    },
+    {
+      "amount": 4.5,
+      "id": 3,
+      "region": "us-west"
+    },
+    {
+      "amount": 5.5,
+      "id": 4,
+      "region": "cn-east"
+    },
+    {
+      "amount": 6.5,
+      "id": 5,
+      "region": "us-west"
+    }
+  ],
+  "schemaHashHex": "545c1da8cca21e1e",
+  "schemaVersion": 1
+}

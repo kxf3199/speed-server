@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  ERROR_CATALOG,
+  SdkError,
+  catalogSize,
+  fromWireCode,
+  isSdkErrorCode,
+  toSdkError,
+} from '../src/errors.ts';
+
+test('ERROR_CATALOG 覆盖契约 §3.2 的 27 个码', () => {
+  assert.equal(catalogSize(), 27);
+  assert.deepEqual(Object.keys(ERROR_CATALOG).sort(), [
+    'SCS-DECODE-001',
+    'SCS-DECODE-002',
+    'SCS-DECODE-003',
+    'SCS-DECODE-004',
+    'SCS-DECODE-005',
+    'SCS-FALLBACK-001',
+    'SCS-FALLBACK-002',
+    'SCS-FALLBACK-003',
+    'SCS-FALLBACK-004',
+    'SCS-FRAME-001',
+    'SCS-FRAME-002',
+    'SCS-FRAME-003',
+    'SCS-FRAME-004',
+    'SCS-FRAME-005',
+    'SCS-FRAME-006',
+    'SCS-FRAME-007',
+    'SCS-FRAME-008',
+    'SCS-NET-001',
+    'SCS-NET-002',
+    'SCS-NET-003',
+    'SCS-NET-004',
+    'SCS-NET-005',
+    'SCS-NET-006',
+    'SCS-SCHEMA-001',
+    'SCS-SCHEMA-002',
+    'SCS-SCHEMA-003',
+    'SCS-SCHEMA-004',
+  ]);
+  const prefixByLayer: Record<string, string> = {
+    schema: 'SCS-SCHEMA',
+    frame: 'SCS-FRAME',
+    decode: 'SCS-DECODE',
+    network: 'SCS-NET',
+    fallback: 'SCS-FALLBACK',
+  };
+  for (const [code, meta] of Object.entries(ERROR_CATALOG)) {
+    assert.ok(code.startsWith(prefixByLayer[meta.layer]), code);
+    assert.equal(typeof meta.userMessage, 'string');
+    assert.ok(meta.userMessage.length > 0);
+  }
+});
+
+test('仅五类错误可重试（契约 §3.3）', () => {
+  const retryable = Object.entries(ERROR_CATALOG)
+    .filter(([, meta]) => meta.retryable)
+    .map(([code]) => code)
+    .sort();
+  assert.deepEqual(retryable, [
+    'SCS-DECODE-001',
+    'SCS-FRAME-004',
+    'SCS-FRAME-005',
+    'SCS-NET-001',
+    'SCS-NET-002',
+  ]);
+});
+
+test('wire 错误码映射到 SCS 目录', () => {
+  assert.equal(fromWireCode('CHECKSUM_MISMATCH', 'bad crc').code, 'SCS-FRAME-005');
+  assert.equal(fromWireCode('SCHEMA_VERSION_UNSUPPORTED', 'v9').code, 'SCS-SCHEMA-003');
+  assert.equal(fromWireCode('SERVER_SHUTDOWN', 'bye').code, 'SCS-NET-005');
+  assert.equal(fromWireCode('UNKNOWN_THING', 'x').code, 'SCS-FALLBACK-003');
+});
+
+test('toSdkError 保留 SdkError 与 AbortError 语义', () => {
+  const original = new SdkError('SCS-SCHEMA-003', 'upgrade required');
+  assert.equal(toSdkError(original), original);
+
+  const aborted = toSdkError(new DOMException('aborted', 'AbortError'));
+  assert.equal(aborted.code, 'SCS-NET-006');
+
+  const unknown = toSdkError(new Error('boom'));
+  assert.equal(unknown.code, 'SCS-FALLBACK-003');
+  assert.equal(unknown.userMessage, '加载失败，请稍后重试');
+});
+
+test('isSdkErrorCode 只认目录内的码', () => {
+  assert.equal(isSdkErrorCode('SCS-FRAME-001'), true);
+  assert.equal(isSdkErrorCode('SCS-FRAME-999'), false);
+});
