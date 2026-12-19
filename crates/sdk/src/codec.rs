@@ -5,7 +5,6 @@
 
 use std::ops::RangeInclusive;
 
-use arrow::datatypes::DataType;
 use arrow::record_batch::RecordBatch;
 use speedteam_protocol::{
     plan_profile, CodecId, CodecProfile as WireProfile, ColumnStats, ProfileConfig, RuleId,
@@ -124,7 +123,7 @@ impl CodecProfile {
                 let index = column.ordinal as usize;
                 let ndv = sample.ndv_ratio.get(index).copied().unwrap_or(1.0);
                 let monotonic = sample.monotonic_ratio.get(index).copied().unwrap_or(0.0);
-                let (codec, rule) = decide(&column.arrow_type, ndv, monotonic);
+                let (codec, rule) = decide(&column.logical_type, ndv, monotonic);
                 ColumnChoice {
                     ordinal: column.ordinal,
                     codec,
@@ -157,44 +156,42 @@ impl CodecProfile {
     }
 }
 
-fn decide(data_type: &DataType, ndv_ratio: f64, monotonic_ratio: f64) -> (Codec, RuleId) {
+fn decide(
+    logical_type: &speedteam_protocol::LogicalType,
+    ndv_ratio: f64,
+    monotonic_ratio: f64,
+) -> (Codec, RuleId) {
+    use speedteam_protocol::LogicalType as L;
     // r1：精度与还原成本考虑，浮点与 decimal 强制 plain。
     if matches!(
-        data_type,
-        DataType::Decimal128(_, _)
-            | DataType::Decimal256(_, _)
-            | DataType::Float16
-            | DataType::Float32
-            | DataType::Float64
+        logical_type,
+        L::Decimal128(_, _) | L::Decimal256(_, _) | L::Float16 | L::Float32 | L::Float64
     ) {
         return (Codec::Plain, RuleId::R1);
     }
     // r2：低基数文本。
-    if matches!(
-        data_type,
-        DataType::Utf8 | DataType::LargeUtf8 | DataType::Binary | DataType::LargeBinary
-    ) && ndv_ratio < 0.5
-    {
+    if matches!(logical_type, L::Utf8 | L::Binary) && ndv_ratio < 0.5 {
         return (Codec::Dictionary, RuleId::R2);
     }
     // r3：delta 白名单 + 单调。
-    if is_delta_type(data_type) && monotonic_ratio >= 0.95 {
+    if is_delta_logical_type(logical_type) && monotonic_ratio >= 0.95 {
         return (Codec::Delta, RuleId::R3);
     }
     (Codec::Plain, RuleId::R4)
 }
 
 /// ADR §3.5.1 白名单：无符号、浮点、decimal 不参与 delta。
-pub fn is_delta_type(data_type: &DataType) -> bool {
+pub fn is_delta_logical_type(logical_type: &speedteam_protocol::LogicalType) -> bool {
+    use speedteam_protocol::LogicalType as L;
     matches!(
-        data_type,
-        DataType::Int32
-            | DataType::Date32
-            | DataType::Time32(_)
-            | DataType::Int64
-            | DataType::Date64
-            | DataType::Timestamp(_, _)
-            | DataType::Time64(_)
+        logical_type,
+        L::Int32
+            | L::Date32
+            | L::Time32(_)
+            | L::Int64
+            | L::Date64
+            | L::Timestamp(_)
+            | L::Time64(_)
     )
 }
 
@@ -286,7 +283,7 @@ impl FrameConfig {
 #[cfg(test)]
 mod tests {
     use arrow::array::{ArrayRef, Float64Array, Int32Array, StringArray};
-    use arrow::datatypes::{Field, Schema};
+    use arrow::datatypes::{DataType, Field, Schema};
     use std::sync::Arc;
 
     use super::*;
@@ -357,8 +354,8 @@ mod tests {
     #[test]
     fn frame_plan_halves_and_doubles_within_bounds() {
         let config = FrameConfig::default();
-        // 行宽 512 B → 2000 行 = 1 MB，超过 512 KB，对半减到 500（下限）。
-        let plan = config.plan(512, false).unwrap();
+        // 行宽 1024 B → 2000 行 ≈ 2 MB，超过 512 KB，对半减到 500（下限）。
+        let plan = config.plan(1024, false).unwrap();
         assert_eq!(plan.rows, 500);
         // 行宽 20 B → 2000 行 ≈ 40 KB，低于 128 KB，翻倍到 4000 上限。
         let plan = config.plan(20, false).unwrap();

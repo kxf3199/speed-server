@@ -389,9 +389,10 @@ mod tests {
         let (schema, profile, _) = fixture();
         let mut config = StreamConfig::default();
         config.zstd_level = 9;
-        let error = StreamWriter::new(Vec::new(), schema, config, profile)
-            .await
-            .unwrap_err();
+        let result = StreamWriter::new(Vec::new(), schema, config, profile).await;
+        let Err(error) = result else {
+            panic!("expected zstd_level to be rejected");
+        };
         assert_eq!(error.code, ErrorCode::SchemaVersionUnsupported);
     }
 }

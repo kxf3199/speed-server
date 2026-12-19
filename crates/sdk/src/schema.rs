@@ -3,8 +3,6 @@
 //! schema 只解析一次；`schema_hash` 由服务端计算（SHA-256 前 8 B，u64 LE），
 //! 客户端只做不透明比较。列顺序与线上一致。
 
-use std::sync::Arc;
-
 use arrow::datatypes::{DataType, SchemaRef};
 use speedteam_protocol::{
     codec_profile_version, column_codecs, decode_schema_message, encode_schema_message,
@@ -141,6 +139,8 @@ impl SchemaHandle {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use arrow::array::{ArrayRef, Int32Array, StringArray};
     use arrow::datatypes::{Field, Schema};
     use arrow::record_batch::RecordBatch;
@@ -203,8 +203,15 @@ mod tests {
 
     #[test]
     fn rejects_ipc_without_codec_profile() {
-        let plain = sample_schema();
-        let message = encode_schema_message(&plain).unwrap();
+        // 只带 schema_version，不带 codec_profile_version → 必须按 profile 不支持拒绝。
+        let fields = sample_schema().fields().clone();
+        let mut metadata = std::collections::HashMap::new();
+        metadata.insert(
+            speedteam_protocol::SCHEMA_VERSION_METADATA_KEY.to_string(),
+            "1".to_string(),
+        );
+        let schema = Arc::new(Schema::new_with_metadata(fields, metadata));
+        let message = encode_schema_message(&schema).unwrap();
         let error = SchemaHandle::from_ipc(&message).unwrap_err();
         assert_eq!(error.code, ErrorCode::SchemaVersionUnsupported);
     }

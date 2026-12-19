@@ -11,7 +11,7 @@ use std::pin::Pin;
 use arrow::record_batch::RecordBatch;
 use speedteam_protocol::{
     decode_data_payload, decode_payload, decode_schema_body, EndBody, ErrorBody, FrameDecoder,
-    FrameType, ProtocolError, SchemaHash,
+    ProtocolError, SchemaHash,
 };
 
 use crate::error::{ErrorCode, ErrorContext, SdkError};
@@ -98,12 +98,10 @@ pub type FramesFuture<'a> =
     Pin<Box<dyn Future<Output = Result<FramesHttpResponse, SdkError>> + Send + 'a>>;
 
 /// 分页拉取：构造请求 → 调注入传输 → 解析响应帧。
-pub async fn fetch_frames<F>(
-    request: FramesRequest,
-    transport: F,
-) -> Result<FrameStream, SdkError>
+pub async fn fetch_frames<F, Fut>(request: FramesRequest, transport: F) -> Result<FrameStream, SdkError>
 where
-    F: FnOnce(FramesHttpRequest) -> FramesFuture<'_>,
+    F: FnOnce(FramesHttpRequest) -> Fut,
+    Fut: Future<Output = Result<FramesHttpResponse, SdkError>>,
 {
     let http_request = FramesHttpRequest {
         url: request.url()?,
@@ -153,9 +151,8 @@ pub fn parse_frames_response(
                     return Err(protocol_order("more than one SCHEMA frame in /frames response"));
                 }
                 let (_, body) = decode_payload(&raw.payload).map_err(map_protocol)?;
-                let (schema_message, _stats) =
-                    decode_schema_body(&body).map_err(map_protocol)?;
-                let schema = SchemaHandle::from_ipc(&schema_message)?;
+                let schema_body = decode_schema_body(&body).map_err(map_protocol)?;
+                let schema = SchemaHandle::from_ipc(&schema_body.schema_message)?;
                 stream.schema = Some(schema);
             }
             Some(FrameType::Data) => {
