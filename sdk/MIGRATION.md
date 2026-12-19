@@ -55,7 +55,24 @@
 - 迁移：默认阈值对 30 列 × 2000 行一帧（约 5–15 MB）足够；内存紧张的业务可下调
   `frameBudgetBytes`，并在 005 时提示用户「列太多/行太多」。
 
-## 5. 覆盖规则（v1.0）
+## 5. `SCS-SRV-001/002/003`：流内 ERROR 帧的唯一对外表现（v0.9）
+
+| 码 | wire | 说明 |
+| --- | --- | --- |
+| `SCS-SRV-001` | `DATASET_READ_ERROR` | 服务端读数据集失败 |
+| `SCS-SRV-002` | `SERVER_SHUTDOWN` | 服务端优雅关闭 |
+| `SCS-SRV-003` | `INTERNAL_ERROR` | 服务端内部错误 |
+
+- `ErrorLayer` 增加 `Server`（前缀 `SCS-SRV`）；三个码 `retryable = false`、`recovery = none`。
+- 错误对象带 `wire_code` 与服务端 message：`SdkError.context.wireCode` + detail 文本（`WIRE: message`）。
+- **ERROR 帧只下发这三个码**；`SCS-NET-005`（连接中断）与 `SCS-FALLBACK-002`（分页失败）保留，
+  因为它们还有独立触发源（写端连接错误、分页拉取失败），但**不再承接 ERROR 帧路径**。
+- `CODEC_PROFILE_UNSUPPORTED` 改为客户端本地检出：服务端不发送该码，服务端自身 profile 异常走
+  开流前 500 `INTERNAL_ERROR` 或流内 `INTERNAL_ERROR`；SDK 的 `SdkError` 增加
+  `codecId` / `codecProfileVersion`（至少一个必填），值从 SCHEMA 元数据在客户端检出时填。
+- 目录数：27 → **30**（未删除任何码）。
+
+## 6. 覆盖规则（v1.0）
 
 对外目录里的每个码至少 1 条行为断言；只有 wire 映射的码，必须有「服务端 ERROR 帧 → 对外码 + detail」
 的回放断言。补齐后仍无法触发的码直接删除（本版只有 008），不保留「保留但未实现」。

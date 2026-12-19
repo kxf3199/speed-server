@@ -1,4 +1,7 @@
-# 500 万 × 30 列基准（体积 / 首屏 / FPS）
+# 500 万 × 30 列基准（v1 旧口径，**不可作为验收**）
+
+> 已被 [BENCH-5M-V2.md](BENCH-5M-V2.md) 取代：这里的体积用的是源 Parquet 大小、首屏未限速、
+> FPS 未给间隔分布。仅保留作历史对比，**不可作为验收依据**。
 
 - 生成日期：2026-12-20
 - fixture 生成脚本：[crates/bench/src/bin/gen_fixture.rs](../crates/bench/src/bin/gen_fixture.rs)（`cargo run -p speedteam-bench --bin gen-fixture --release`）

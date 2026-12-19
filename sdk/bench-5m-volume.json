@@ -1,0 +1,73 @@
+{
+  "baseUrl": "http://127.0.0.1:18088",
+  "dataset": "sales",
+  "rows": 40000,
+  "pageRows": 4000,
+  "pages": [
+    {
+      "offset": 0,
+      "rows": 4000,
+      "bytes": 208540,
+      "elapsedMs": 111.809332
+    },
+    {
+      "offset": 4000,
+      "rows": 4000,
+      "bytes": 206725,
+      "elapsedMs": 65.236012
+    },
+    {
+      "offset": 8000,
+      "rows": 4000,
+      "bytes": 206874,
+      "elapsedMs": 65.999562
+    },
+    {
+      "offset": 12000,
+      "rows": 4000,
+      "bytes": 207396,
+      "elapsedMs": 61.942028
+    },
+    {
+      "offset": 16000,
+      "rows": 4000,
+      "bytes": 206637,
+      "elapsedMs": 61.974348
+    },
+    {
+      "offset": 20000,
+      "rows": 4000,
+      "bytes": 207228,
+      "elapsedMs": 66.355048
+    },
+    {
+      "offset": 24000,
+      "rows": 4000,
+      "bytes": 206723,
+      "elapsedMs": 62.524735
+    },
+    {
+      "offset": 28000,
+      "rows": 4000,
+      "bytes": 207361,
+      "elapsedMs": 65.804927
+    },
+    {
+      "offset": 32000,
+      "rows": 4000,
+      "bytes": 206775,
+      "elapsedMs": 62.614011
+    },
+    {
+      "offset": 36000,
+      "rows": 4000,
+      "bytes": 206834,
+      "elapsedMs": 62.93031
+    }
+  ],
+  "streamBytes": 2071093,
+  "streamMiB": 1.9751482009887695,
+  "bytesPerRow": 51.777325,
+  "firstPageMs": 111.809332,
+  "sampledAt": "2026-12-19T17:42:09.290Z"
+}

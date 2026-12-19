@@ -272,6 +272,56 @@ fn main() -> io::Result<()> {
         .close()
         .map_err(|error| io::Error::other(error.to_string()))?;
 
+    // 可选：把同样 N 行写成 JSON 数组文件，供「同数据 JSON + gzip」实测对比。
+    if let Some(json_out) = arg_value(&args, "--json-out") {
+        use std::io::Write;
+        let mut json_lcg = Lcg(0x5eed_0000_1234_5678);
+        let mut file = std::io::BufWriter::new(File::create(&json_out)?);
+        let sample = std::cmp::min(json_sample, rows) as usize;
+        let mut done = 0usize;
+        file.write_all(b"[")?;
+        while done < sample {
+            let len = std::cmp::min(batch_rows, sample - done);
+            for offset in 0..len {
+                let mut map = serde_json::Map::with_capacity(specs.len());
+                for spec in &specs {
+                    let value = match spec.kind {
+                        Kind::Monotonic(step) => serde_json::Value::from(((done + offset) as i64) * step),
+                        Kind::Dict(values) => serde_json::Value::from(values[json_lcg.pick(values.len() as u64) as usize]),
+                        Kind::HighCard(prefix, cardinality) => {
+                            let value = if cardinality == u64::MAX {
+                                (done + offset) as u64
+                            } else {
+                                json_lcg.pick(cardinality)
+                            };
+                            serde_json::Value::from(format!("{prefix}-{value:08}"))
+                        }
+                        Kind::IntLow(modulo) => serde_json::Value::from(json_lcg.pick(modulo as u64) as i64),
+                        Kind::F64 => serde_json::Value::from((json_lcg.pick(1_000_000) as f64) / 100.0),
+                        Kind::F32 => serde_json::Value::from((json_lcg.pick(10_000) as f64) / 100.0),
+                        Kind::I8Flag => serde_json::Value::from(json_lcg.pick(2) as i64),
+                        Kind::NullableText(prefix, cardinality, null_pct) => {
+                            if json_lcg.pick(100) < u64::from(null_pct) {
+                                serde_json::Value::Null
+                            } else {
+                                serde_json::Value::from(format!("{prefix}-{:05}", json_lcg.pick(cardinality)))
+                            }
+                        }
+                    };
+                    map.insert(spec.name.to_string(), value);
+                }
+                if done + offset > 0 {
+                    file.write_all(b",")?;
+                }
+                serde_json::to_writer(&mut file, &serde_json::Value::Object(map)).unwrap();
+            }
+            done += len;
+        }
+        file.write_all(b"]")?;
+        file.flush()?;
+        eprintln!("json written: {json_out} rows={sample}");
+    }
+
     // JSON 体积：同一数据源（重放同样的 LCG 序列）取前 N 行，线性外推到全表。
     let mut json_lcg = Lcg(0x5eed_0000_1234_5678);
     let sample = std::cmp::min(json_sample, rows) as usize;
