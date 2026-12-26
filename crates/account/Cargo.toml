@@ -1,0 +1,63 @@
+[package]
+name = "speedteam-account"
+description = "Speedteam 用户注册与账号管理（注册站点 + 管理后台）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+default-run = "speedteam-account"
+
+[lib]
+name = "speedteam_account"
+path = "src/lib.rs"
+
+[[bin]]
+name = "speedteam-account"
+path = "src/main.rs"
+
+[[bin]]
+name = "audit-cli"
+path = "src/bin/audit_cli.rs"
+
+[dependencies]
+axum = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+sqlx = { version = "0.8", default-features = false, features = [
+  "runtime-tokio-rustls",
+  "postgres",
+  "chrono",
+  "uuid",
+  "json",
+  "migrate",
+  "derive",
+  "macros",
+] }
+argon2 = { version = "0.5", features = ["std"] }
+rand = "0.8"
+sha2 = { workspace = true }
+hmac = "0.12"
+hex = "0.4"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+async-trait = "0.1"
+lettre = { version = "0.11", default-features = false, features = [
+  "builder",
+  "smtp-transport",
+  "tokio1",
+  "tokio1-rustls-tls",
+  "hostname",
+] }
+tempfile = { workspace = true }
+tokio-util = { version = "0.7", features = ["io"] }
+futures-util = "0.3"
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }

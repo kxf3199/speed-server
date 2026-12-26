@@ -1,0 +1,21 @@
+services:
+  db:
+    image: postgres:16
+    container_name: speedteam-account-db
+    environment:
+      POSTGRES_USER: speedteam
+      POSTGRES_PASSWORD: speedteam
+      POSTGRES_DB: speedteam
+      TZ: Asia/Shanghai
+    ports:
+      - "55432:5432"
+    volumes:
+      - speedteam-account-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U speedteam -d speedteam"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  speedteam-account-pgdata:

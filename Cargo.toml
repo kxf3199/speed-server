@@ -5,6 +5,7 @@ members = [
   "crates/server",
   "crates/bench",
   "crates/sdk",
+  "crates/account",
 ]
 resolver = "2"
 

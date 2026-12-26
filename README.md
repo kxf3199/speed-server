@@ -96,7 +96,101 @@ sudo cp deploy/nginx/speedteam.conf /etc/nginx/conf.d/speedteam.conf
 网络条件：`sudo scripts/netem.sh apply a eth0`（100 Mbps/30 ms）、
 `sudo scripts/netem.sh apply b eth0`（10 Mbps/100 ms）、`sudo scripts/netem.sh clear eth0`。
 
+## 用户注册与账号管理（speedteam-account，首期 P0）
+
+独立 crate `crates/account` + 独立前端 `web/apps/account`，**不修改** `crates/sdk` / `protocol` / `dataset`
+的公共 API 与 stream 契约。技术基线：Rust（axum + sqlx）+ PostgreSQL 16、Vue 3、单实例、无 Redis。
+
+### 目录
+
+```
+crates/account/
+├── migrations/                     # 0001 用户/令牌/会话/风控；0002 审计月分区；0003 锚点
+├── src/
+│   ├── lib.rs                      # AppState、Origin 校验、会话提取器、路由
+│   ├── config.rs                   # 环境变量与生产 outbox 启动失败
+│   ├── security.rs                 # Argon2id(32MiB,t=3,p=1)、32B 令牌、密码规则
+│   ├── mail.rs                     # Mailer 抽象（outbox / SMTP / 白名单）
+│   ├── audit.rs                    # 哈希链、Merkle 根、HMAC、verify
+│   ├── export.rs                   # 同步临时文件 + 流式 CSV（≤5 万行 / 30s）
+│   ├── seed.rs                     # 演示账号与 mock 用户
+│   ├── routes/                     # auth / me / admin / dev
+│   └── bin/audit_cli.rs            # `audit-cli verify|anchor`
+└── tests/                          # 真实 Postgres 验收测试
+web/apps/account/                   # 注册站点 + 管理后台（Vue 3 + Vite，哈希路由）
+deploy/account/                     # PG16 compose、环境变量、受限数据库角色
+scripts/account-{db-init,dev,test,seed}.sh
+```
+
+### 一键启动
+
+```bash
+./scripts/account-dev.sh
+# 无 docker 时（本机已安装 PostgreSQL）：
+USE_DOCKER=0 DATABASE_URL=postgres://speedteam:speedteam@127.0.0.1:5432/speedteam ./scripts/account-dev.sh
+```
+
+会依次：起 PG16（或复用本机库）→ 建开发/测试库 → 迁移 → 种子 → 后端 `127.0.0.1:18090`
+→ 前端 `http://localhost:5174/`。仅迁移+种子：`./scripts/account-seed.sh`。
+
+演示账号（密码区分大小写）：
+
+| 账号 | 密码 | 角色 / 状态 |
+| --- | --- | --- |
+| `admin@speedteam.dev` | `Admin@2024` | 管理员 / 正常 |
+| `ops@speedteam.dev` | `Ops@2024` | 运营（只读）/ 正常 |
+| `demo@speedteam.dev` | `Speed@2024` | 普通用户 / 正常 |
+| `pending@speedteam.dev` | `Speed@2024` | 普通用户 / 待激活 |
+| `disabled@speedteam.dev` | `Speed@2024` | 普通用户 / 已停用 |
+
+未配置 SMTP 时使用 outbox：邮件写入 `var/mail-outbox/*.eml`，注册/忘记密码页的「开发模式」面板
+（`GET /api/_dev/outbox`，仅非生产 + outbox 模式）可直接打开激活/重置链接。
+
+### 测试
+
+```bash
+./scripts/account-test.sh                # 有 docker：PG16 @55432
+USE_DOCKER=0 ./scripts/account-test.sh   # 复用本机 PostgreSQL @5432
+# 等价于：
+TEST_DATABASE_URL=postgres://speedteam:speedteam@127.0.0.1:55432/speedteam_test \
+  cargo test -p speedteam-account -- --test-threads=1
+pnpm --filter @speedteam/account-web typecheck
+pnpm --filter @speedteam/account-web build
+```
+
+测试覆盖：outbox 取信激活、锁定后正确密码仍被拒（含不存在邮箱同文案）、重置后旧会话失效、
+运营写操作 403、最后管理员保护、会话上限/空闲、Origin、Argon2 参数、审计哈希链与
+`audit-cli verify`、导出 BOM/50k 上限、忘记密码双维度限流。
+
+### 审计校验 CLI
+
+```bash
+DATABASE_URL=postgres://speedteam:speedteam@127.0.0.1:55432/speedteam \
+AUDIT_HMAC_KEY=dev-only-audit-hmac-key-change-me \
+cargo run -p speedteam-account --bin audit-cli -- verify
+
+# 生成某个 UTC 日期的 Merkle 根 + HMAC 锚点（默认昨天）
+cargo run -p speedteam-account --bin audit-cli -- anchor --date 2026-12-26
+```
+
+审计表按 `occurred_at` 月分区，应用账号对 `audit_log` 仅 `INSERT/SELECT`（见
+`deploy/account/00-roles.sql`）；`audit_chain_head` 负责 `FOR UPDATE` 分配 seq。
+
+### 关键环境变量
+
+| 变量 | 默认 / 说明 |
+| --- | --- |
+| `DATABASE_URL` | 必填 |
+| `ACCOUNT_BIND` | `127.0.0.1:18090` |
+| `PUBLIC_BASE_URL` | `http://localhost:5174`，邮件链接前缀 |
+| `APP_ORIGINS` | 写操作 Origin 白名单，逗号分隔 |
+| `AUDIT_HMAC_KEY` | 生产必填；开发缺省时使用内置开发键并告警 |
+| `MAIL_MODE` | `outbox`（非生产默认）/ `whitelist` / `smtp`；生产 outbox 启动失败 |
+| `MAIL_OUTBOX_DIR` / `EXPORT_DIR` | `var/mail-outbox` / `var/exports` |
+| `APP_ENV=production` | 必须 `MAIL_MODE=smtp` 且配置 SMTP |
+
 ## 已实现（M1 + M2 + M3）
+
 
 | 能力 | 位置 | 关键点 |
 | --- | --- | --- |

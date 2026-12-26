@@ -5,3 +5,4 @@
 .DS_Store
 /fixtures/*.parquet
 /bench/results
+/var
