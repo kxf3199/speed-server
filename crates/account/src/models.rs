@@ -88,7 +88,7 @@ pub struct TokenRow {
     pub created_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, FromRow, Serialize)]
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
 pub struct AuditRow {
     pub id: i64,
     pub seq: i64,

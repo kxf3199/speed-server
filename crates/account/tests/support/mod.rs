@@ -36,6 +36,10 @@ pub struct TestApp {
 
 impl TestApp {
     pub async fn new() -> Self {
+        Self::new_with(&[]).await
+    }
+
+    pub async fn new_with(overrides: &[(&str, &str)]) -> Self {
         let guard = lock().lock().await;
         let dir = tempfile::tempdir().expect("tempdir");
         let db = database_url();
@@ -57,6 +61,9 @@ impl TestApp {
             "EXPORT_DIR".to_string(),
             exports.to_string_lossy().to_string(),
         );
+        for (key, value) in overrides {
+            env.insert((*key).to_string(), (*value).to_string());
+        }
         let config = Config::from_lookup(|key| env.get(key).cloned()).expect("test config");
         let state = AppState::new(config).await.expect("app state");
         let router = build_router(state.clone());
@@ -72,8 +79,8 @@ impl TestApp {
 
     pub async fn reset_db(&self) {
         sqlx::query(
-            "TRUNCATE audit_log, audit_anchor, audit_chain_head, sessions, auth_tokens, \
-             login_guards, users RESTART IDENTITY CASCADE",
+            "TRUNCATE audit_log, audit_anchor, audit_archive, audit_chain_head, sessions, \
+             auth_tokens, login_guards, users RESTART IDENTITY CASCADE",
         )
         .execute(&self.state.pool)
         .await
@@ -96,6 +103,14 @@ impl TestApp {
 
     pub fn outbox_dir(&self) -> PathBuf {
         self.state.cfg.outbox_dir.clone()
+    }
+
+    pub fn export_dir(&self) -> PathBuf {
+        self.state.cfg.export_dir.clone()
+    }
+
+    pub fn work_dir(&self) -> &std::path::Path {
+        self._dir.path()
     }
 
     pub async fn seed(&self, demo: usize) {

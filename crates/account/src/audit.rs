@@ -1,10 +1,15 @@
 //! 审计：逐条哈希链（seq + prev_hash + hash）+ 每日 Merkle 根与 HMAC 锚点。
 
-use chrono::{DateTime, NaiveDate, SecondsFormat, TimeZone, Utc};
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, Datelike, NaiveDate, SecondsFormat, TimeZone, Utc};
 use hmac::{Hmac, Mac};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Postgres, Transaction};
+
+use crate::archive::{self, ArchiveRecord};
+use crate::object_store::ObjectStore;
 
 pub const GENESIS_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
@@ -88,7 +93,7 @@ pub fn canonical_payload(
     .to_string()
 }
 
-fn chain_hash(prev_hash: &str, canonical: &str) -> String {
+pub fn chain_hash(prev_hash: &str, canonical: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(prev_hash.as_bytes());
     hasher.update(canonical.as_bytes());
@@ -184,16 +189,19 @@ pub struct VerifyReport {
     pub error: Option<String>,
     pub anchors_checked: i64,
     pub anchor_error: Option<String>,
+    pub archives_checked: i64,
+    pub archive_error: Option<String>,
 }
 
 impl VerifyReport {
     pub fn summary(&self) -> String {
         if self.ok {
             format!(
-                "OK: 链连续，校验 {} 条（seq {}..{}），锚点 {} 个",
+                "OK: 链连续，校验 {} 条（seq {}..{}），归档 {} 个，锚点 {} 个",
                 self.checked,
                 self.first_seq.unwrap_or(0),
                 self.last_seq.unwrap_or(0),
+                self.archives_checked,
                 self.anchors_checked
             )
         } else if let Some(seq) = self.first_broken_seq {
@@ -205,8 +213,9 @@ impl VerifyReport {
         } else {
             format!(
                 "FAIL: {}",
-                self.anchor_error
+                self.archive_error
                     .as_deref()
+                    .or(self.anchor_error.as_deref())
                     .or(self.error.as_deref())
                     .unwrap_or("unknown")
             )
@@ -214,13 +223,63 @@ impl VerifyReport {
     }
 }
 
-/// 校验链连续性；返回第一条断链的 seq。
+#[derive(Debug, thiserror::Error)]
+pub enum VerifyError {
+    #[error(transparent)]
+    Db(#[from] sqlx::Error),
+    #[error("{0}")]
+    Msg(String),
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct VerifyOptions<'a> {
+    pub from_seq: Option<i64>,
+    pub to_seq: Option<i64>,
+    /// 配置后：校验归档对象（大小/哈希），并在锚点数据已归档时从对象存储重算 Merkle 根。
+    pub store: Option<&'a dyn ObjectStore>,
+    /// 深度模式：下载归档 NDJSON，逐条重算哈希链。
+    pub deep: bool,
+}
+
+enum Segment<'a> {
+    Archive(ArchiveRecord),
+    Row(&'a crate::models::AuditRow),
+}
+
+impl Segment<'_> {
+    fn start(&self) -> i64 {
+        match self {
+            Self::Archive(record) => record.first_seq,
+            Self::Row(row) => row.seq,
+        }
+    }
+}
+
+/// 兼容旧调用：仅校验在线数据与锚点（不下载归档对象）。
 pub async fn verify(
     pool: &PgPool,
     hmac_key: &[u8],
     from_seq: Option<i64>,
     to_seq: Option<i64>,
-) -> Result<VerifyReport, sqlx::Error> {
+) -> Result<VerifyReport, VerifyError> {
+    verify_with(
+        pool,
+        hmac_key,
+        VerifyOptions {
+            from_seq,
+            to_seq,
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+/// 校验链连续性与锚点：可跨越已下线的归档月分区（按 seq 区间与 prev/last hash 衔接）。
+pub async fn verify_with(
+    pool: &PgPool,
+    hmac_key: &[u8],
+    opts: VerifyOptions<'_>,
+) -> Result<VerifyReport, VerifyError> {
     let mut report = VerifyReport {
         ok: true,
         ..Default::default()
@@ -234,97 +293,261 @@ pub async fn verify(
              AND ($2::bigint IS NULL OR seq <= $2)
            ORDER BY seq ASC"#,
     )
-    .bind(from_seq)
-    .bind(to_seq)
+    .bind(opts.from_seq)
+    .bind(opts.to_seq)
     .fetch_all(pool)
     .await?;
 
-    let mut expected_prev: Option<String> = None;
-    let mut expected_seq: Option<i64> = None;
+    let online_first = rows.first().map(|r| r.seq);
+    let online_last = rows.last().map(|r| r.seq);
+    let archives = archive::list_archives(pool)
+        .await
+        .map_err(|err| VerifyError::Msg(err.to_string()))?;
+
+    let mut segments: Vec<Segment<'_>> = Vec::new();
+    for record in archives {
+        if let Some(to) = opts.to_seq {
+            if record.first_seq > to {
+                continue;
+            }
+        }
+        if let Some(from) = opts.from_seq {
+            if record.last_seq < from {
+                continue;
+            }
+        }
+        // 归档后尚未下线时在线数据仍完整存在，此时以在线链为准，避免重复区间误报。
+        if let (Some(first), Some(last)) = (online_first, online_last) {
+            if record.first_seq >= first && record.last_seq <= last {
+                continue;
+            }
+        }
+        segments.push(Segment::Archive(record));
+    }
     for row in &rows {
-        if let Some(expect) = expected_seq {
-            if row.seq != expect {
-                report.ok = false;
-                report.first_broken_seq = Some(row.seq);
-                report.error = Some(format!("seq 不连续，期望 {expect}"));
-                break;
-            }
-        }
-        if let Some(prev) = &expected_prev {
-            if row.prev_hash.trim() != prev {
-                report.ok = false;
-                report.first_broken_seq = Some(row.seq);
-                report.error = Some("prev_hash 与上一条 hash 不一致".into());
-                break;
-            }
-        }
-        let canonical = canonical_payload(
-            row.seq,
-            row.occurred_at,
-            row.actor_id,
-            &row.actor_email,
-            &row.actor_name,
-            &row.action,
-            &row.target_type,
-            row.target_id,
-            &row.target_label,
-            &row.result,
-            &row.ip,
-            &row.user_agent,
-            &row.reason,
-            &row.detail,
-        );
-        let computed = chain_hash(row.prev_hash.trim(), &canonical);
-        if computed != row.hash.trim() {
+        segments.push(Segment::Row(row));
+    }
+    segments.sort_by_key(|segment| segment.start());
+
+    let mut cursor = opts.from_seq.unwrap_or(1);
+    let mut expected_prev = if opts.from_seq.is_none() {
+        Some(GENESIS_HASH.to_string())
+    } else {
+        None
+    };
+
+    for segment in segments {
+        let start = segment.start();
+        if start > cursor {
             report.ok = false;
-            report.first_broken_seq = Some(row.seq);
-            report.error = Some("hash 与规范化载荷不匹配".into());
+            report.first_broken_seq = Some(cursor);
+            report.error = Some(format!(
+                "seq 不连续：缺少 seq {cursor}..{}，且无归档覆盖",
+                start - 1
+            ));
             break;
         }
-        expected_prev = Some(row.hash.trim().to_string());
-        expected_seq = Some(row.seq + 1);
-    }
-    report.checked = rows.len() as i64;
-    report.first_seq = rows.first().map(|r| r.seq);
-    report.last_seq = rows.last().map(|r| r.seq);
-
-    if report.ok {
-        let anchors = sqlx::query_as::<_, (NaiveDate, String, String, String, i64)>(
-            "SELECT anchor_date, merkle_root, prev_anchor_hash, hmac, record_count \
-             FROM audit_anchor ORDER BY anchor_date ASC",
-        )
-        .fetch_all(pool)
-        .await?;
-        let mut prev_hmac = GENESIS_HASH.to_string();
-        for (date, root, prev_anchor, stored_hmac, stored_count) in anchors {
-            report.anchors_checked += 1;
-            let hashes = day_hashes(pool, date).await?;
-            let computed_root = merkle_root(&hashes);
-            if computed_root != root.trim() {
-                report.ok = false;
-                report.anchor_error = Some(format!(
-                    "锚点 {date} Merkle 根不一致（记录 {} 条，锚点记录 {} 条）",
-                    hashes.len(),
-                    stored_count
-                ));
-                break;
+        if start < cursor {
+            report.ok = false;
+            report.first_broken_seq = Some(start);
+            report.error = Some(format!("归档与在线数据区间重叠（seq {start}）"));
+            break;
+        }
+        match segment {
+            Segment::Archive(record) => {
+                if let Some(prev) = &expected_prev {
+                    if record.first_prev_hash.trim() != prev {
+                        report.ok = false;
+                        report.first_broken_seq = Some(record.first_seq);
+                        report.error =
+                            Some(format!("归档 {} 首条 prev_hash 与链头不一致", record.month));
+                        break;
+                    }
+                }
+                match verify_archive_object(&record, opts).await {
+                    Ok(()) => {}
+                    Err(err) => {
+                        report.ok = false;
+                        report.first_broken_seq = Some(record.first_seq);
+                        report.archive_error = Some(err);
+                        break;
+                    }
+                }
+                report.archives_checked += 1;
+                expected_prev = Some(record.last_hash.trim().to_string());
+                cursor = record.last_seq + 1;
             }
-            if prev_anchor.trim() != prev_hmac {
-                report.ok = false;
-                report.anchor_error = Some(format!("锚点 {date} prev_anchor_hash 不一致"));
-                break;
+            Segment::Row(row) => {
+                if let Some(prev) = &expected_prev {
+                    if row.prev_hash.trim() != prev {
+                        report.ok = false;
+                        report.first_broken_seq = Some(row.seq);
+                        report.error = Some("prev_hash 与上一条 hash 不一致".into());
+                        break;
+                    }
+                }
+                let canonical = canonical_payload(
+                    row.seq,
+                    row.occurred_at,
+                    row.actor_id,
+                    &row.actor_email,
+                    &row.actor_name,
+                    &row.action,
+                    &row.target_type,
+                    row.target_id,
+                    &row.target_label,
+                    &row.result,
+                    &row.ip,
+                    &row.user_agent,
+                    &row.reason,
+                    &row.detail,
+                );
+                let computed = chain_hash(row.prev_hash.trim(), &canonical);
+                if computed != row.hash.trim() {
+                    report.ok = false;
+                    report.first_broken_seq = Some(row.seq);
+                    report.error = Some("hash 与规范化载荷不匹配".into());
+                    break;
+                }
+                expected_prev = Some(row.hash.trim().to_string());
+                cursor = row.seq + 1;
             }
-            let expected = anchor_hmac(hmac_key, date, &computed_root, &prev_hmac);
-            if expected != stored_hmac.trim() {
-                report.ok = false;
-                report.anchor_error = Some(format!("锚点 {date} HMAC 校验失败"));
-                break;
-            }
-            prev_hmac = stored_hmac.trim().to_string();
         }
     }
+    report.checked = rows.len() as i64;
+    report.first_seq = online_first;
+    report.last_seq = online_last;
 
+    if report.ok {
+        verify_anchors(pool, hmac_key, opts, &mut report).await?;
+    }
     Ok(report)
+}
+
+async fn verify_archive_object(
+    record: &ArchiveRecord,
+    opts: VerifyOptions<'_>,
+) -> Result<(), String> {
+    let Some(store) = opts.store else {
+        if opts.deep {
+            return Err("深度校验需要配置归档对象存储（ARCHIVE_STORE）".into());
+        }
+        return Ok(());
+    };
+    let head = store
+        .head(&record.data_key)
+        .await
+        .map_err(|err| format!("读取归档对象 {} 失败: {err}", record.data_key))?;
+    if head.bytes as i64 != record.data_bytes || head.sha256.trim() != record.data_sha256.trim() {
+        return Err(format!(
+            "归档对象 {} 元数据不一致（{}B/{}）",
+            record.data_key, head.bytes, head.sha256
+        ));
+    }
+    if opts.deep {
+        let rows = archive::read_archive_rows(store, record)
+            .await
+            .map_err(|err| err.to_string())?;
+        archive::verify_archive_chain(record, &rows)?;
+    }
+    Ok(())
+}
+
+async fn verify_anchors(
+    pool: &PgPool,
+    hmac_key: &[u8],
+    opts: VerifyOptions<'_>,
+    report: &mut VerifyReport,
+) -> Result<(), VerifyError> {
+    let anchors = sqlx::query_as::<_, (NaiveDate, String, String, String, i64)>(
+        "SELECT anchor_date, merkle_root, prev_anchor_hash, hmac, record_count \
+         FROM audit_anchor ORDER BY anchor_date ASC",
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut prev_hmac = GENESIS_HASH.to_string();
+    let mut archives_loaded: Option<Vec<ArchiveRecord>> = None;
+
+    for (date, root, prev_anchor, stored_hmac, stored_count) in anchors {
+        report.anchors_checked += 1;
+        let mut day: BTreeMap<i64, String> = day_hashes(pool, date).await?.into_iter().collect();
+        if (day.len() as i64) < stored_count {
+            if let Some(store) = opts.store {
+                if archives_loaded.is_none() {
+                    archives_loaded = Some(
+                        archive::list_archives(pool)
+                            .await
+                            .map_err(|err| VerifyError::Msg(err.to_string()))?,
+                    );
+                }
+                let records = archives_loaded.as_ref().expect("loaded");
+                for (seq, hash) in archive_hashes_with_seq(store, records, date).await? {
+                    day.insert(seq, hash);
+                }
+            }
+        }
+        let hashes = day.into_values().collect::<Vec<_>>();
+        let computed_root = merkle_root(&hashes);
+        if computed_root != root.trim() {
+            report.ok = false;
+            report.anchor_error = Some(format!(
+                "锚点 {date} Merkle 根不一致（可校验 {} 条，锚点记录 {} 条{}）",
+                hashes.len(),
+                stored_count,
+                if opts.store.is_none() && hashes.len() as i64 != stored_count {
+                    "；数据已归档，请配置 ARCHIVE_STORE 后校验"
+                } else {
+                    ""
+                }
+            ));
+            break;
+        }
+        if prev_anchor.trim() != prev_hmac {
+            report.ok = false;
+            report.anchor_error = Some(format!("锚点 {date} prev_anchor_hash 不一致"));
+            break;
+        }
+        let expected = anchor_hmac(hmac_key, date, &computed_root, &prev_hmac);
+        if expected != stored_hmac.trim() {
+            report.ok = false;
+            report.anchor_error = Some(format!("锚点 {date} HMAC 校验失败"));
+            break;
+        }
+        prev_hmac = stored_hmac.trim().to_string();
+    }
+    Ok(())
+}
+
+async fn archive_hashes_with_seq(
+    store: &dyn ObjectStore,
+    records: &[ArchiveRecord],
+    date: NaiveDate,
+) -> Result<Vec<(i64, String)>, VerifyError> {
+    let month = NaiveDate::from_ymd_opt(date.year(), date.month(), 1).expect("valid month");
+    let mut out = Vec::new();
+    for record in records.iter().filter(|record| record.month == month) {
+        let rows = archive::read_archive_rows(store, record)
+            .await
+            .map_err(|err| VerifyError::Msg(err.to_string()))?;
+        for row in rows {
+            if row.occurred_at.date_naive() == date {
+                out.push((row.seq, row.hash.trim().to_string()));
+            }
+        }
+    }
+    Ok(out)
+}
+
+async fn day_hashes(pool: &PgPool, date: NaiveDate) -> Result<Vec<(i64, String)>, sqlx::Error> {
+    let start = Utc.from_utc_datetime(&date.and_hms_opt(0, 0, 0).expect("valid date"));
+    let end = start + chrono::Duration::days(1);
+    sqlx::query_as::<_, (i64, String)>(
+        "SELECT seq, hash FROM audit_log WHERE occurred_at >= $1 AND occurred_at < $2 ORDER BY seq ASC",
+    )
+    .bind(start)
+    .bind(end)
+    .fetch_all(pool)
+    .await
 }
 
 pub fn merkle_root(hashes: &[String]) -> String {
@@ -375,18 +598,6 @@ pub fn anchor_hmac(key: &[u8], date: NaiveDate, root: &str, prev: &str) -> Strin
     hex::encode(mac.finalize().into_bytes())
 }
 
-async fn day_hashes(pool: &PgPool, date: NaiveDate) -> Result<Vec<String>, sqlx::Error> {
-    let start = Utc.from_utc_datetime(&date.and_hms_opt(0, 0, 0).expect("valid date"));
-    let end = start + chrono::Duration::days(1);
-    sqlx::query_scalar(
-        "SELECT hash FROM audit_log WHERE occurred_at >= $1 AND occurred_at < $2 ORDER BY seq ASC",
-    )
-    .bind(start)
-    .bind(end)
-    .fetch_all(pool)
-    .await
-}
-
 #[derive(Debug, Clone)]
 pub struct AnchorRecord {
     pub anchor_date: NaiveDate,
@@ -401,7 +612,12 @@ pub async fn create_anchor(
     key: &[u8],
     date: NaiveDate,
 ) -> Result<AnchorRecord, String> {
-    let hashes = day_hashes(pool, date).await.map_err(|e| e.to_string())?;
+    let hashes = day_hashes(pool, date)
+        .await
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|(_, hash)| hash)
+        .collect::<Vec<_>>();
     if hashes.is_empty() {
         return Err(format!("{date} 没有审计记录，无法生成锚点"));
     }

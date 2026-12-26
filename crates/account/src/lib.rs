@@ -1,11 +1,13 @@
 //! Speedteam 用户注册与账号管理：应用状态、鉴权提取器、路由与通用中间件。
 
+pub mod archive;
 pub mod audit;
 pub mod config;
 pub mod error;
 pub mod export;
 pub mod mail;
 pub mod models;
+pub mod object_store;
 pub mod permissions;
 pub mod routes;
 pub mod security;
@@ -32,6 +34,7 @@ use crate::config::Config;
 use crate::error::{AppError, AppResult};
 use crate::mail::Mailer;
 use crate::models::User;
+use crate::object_store::ObjectStore;
 
 pub const COOKIE_NAME: &str = "__Host-spsid";
 pub const SITE_ABSOLUTE_TTL: Duration = Duration::from_secs(7 * 24 * 3600);
@@ -48,6 +51,7 @@ pub struct AppState {
     pub password_sem: Arc<Semaphore>,
     pub dummy_hash: Arc<String>,
     pub limiter: Arc<RateLimiter>,
+    pub archive_store: Option<Arc<dyn ObjectStore>>,
 }
 
 impl AppState {
@@ -64,6 +68,17 @@ impl AppState {
         let dummy_hash = security::hash_password(&password_sem, "dummy-password-for-timing")
             .await
             .unwrap_or_else(|_| String::new());
+        let archive_store = object_store::build_store(&cfg.archive)?;
+        if cfg.anchor_scheduler {
+            archive::spawn_daily_anchor(
+                pool.clone(),
+                cfg.audit_hmac_key.clone(),
+                archive_store.clone(),
+                cfg.archive.total_retention_days,
+                cfg.archive.lock_mode,
+            );
+            tracing::info!("每日审计锚点调度已启用（每小时检查一次，幂等）");
+        }
         Ok(Self {
             pool,
             cfg: Arc::new(cfg),
@@ -71,6 +86,7 @@ impl AppState {
             password_sem,
             dummy_hash: Arc::new(dummy_hash),
             limiter: Arc::new(RateLimiter::default()),
+            archive_store,
         })
     }
 }

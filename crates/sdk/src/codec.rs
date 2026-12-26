@@ -196,13 +196,7 @@ pub fn is_delta_logical_type(logical_type: &speedteam_protocol::LogicalType) -> 
     use speedteam_protocol::LogicalType as L;
     matches!(
         logical_type,
-        L::Int32
-            | L::Date32
-            | L::Time32(_)
-            | L::Int64
-            | L::Date64
-            | L::Timestamp(_)
-            | L::Time64(_)
+        L::Int32 | L::Date32 | L::Time32(_) | L::Int64 | L::Date64 | L::Timestamp(_) | L::Time64(_)
     )
 }
 
@@ -317,8 +311,9 @@ mod tests {
                 Arc::new(Int32Array::from_iter_values(0..100)) as ArrayRef,
                 Arc::new(Float64Array::from_iter_values((0..100).map(f64::from))) as ArrayRef,
                 Arc::new(StringArray::from_iter_values((0..100).map(|_| "cn-east"))) as ArrayRef,
-                Arc::new(StringArray::from_iter_values((0..100).map(|i| format!("note-{i}"))))
-                    as ArrayRef,
+                Arc::new(StringArray::from_iter_values(
+                    (0..100).map(|i| format!("note-{i}")),
+                )) as ArrayRef,
             ],
         )
         .unwrap()
@@ -346,12 +341,15 @@ mod tests {
         assert_eq!(rules, vec![RuleId::R3, RuleId::R1, RuleId::R2, RuleId::R4]);
 
         let wire = CodecProfile::v2().plan_record_batch(&sample()).unwrap();
-        assert_eq!(wire.codecs().collect::<Vec<_>>(), vec![
-            CodecId::Delta,
-            CodecId::Plain,
-            CodecId::Dictionary,
-            CodecId::Plain,
-        ]);
+        assert_eq!(
+            wire.codecs().collect::<Vec<_>>(),
+            vec![
+                CodecId::Delta,
+                CodecId::Plain,
+                CodecId::Dictionary,
+                CodecId::Plain,
+            ]
+        );
     }
 
     #[test]
@@ -373,7 +371,10 @@ mod tests {
             assert!(error.detail.contains(&raw.to_string()));
         }
         for raw in [1u8, 2, 3] {
-            assert!(Codec::from_wire_id(raw).is_ok(), "codec {raw} should be accepted");
+            assert!(
+                Codec::from_wire_id(raw).is_ok(),
+                "codec {raw} should be accepted"
+            );
         }
         assert_eq!(
             Codec::from_id(CodecId::Rle).unwrap_err().code,

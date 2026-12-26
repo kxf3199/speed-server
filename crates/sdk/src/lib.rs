@@ -21,8 +21,10 @@ pub mod retry;
 pub mod schema;
 pub mod writer;
 
-pub use codec::{Codec, CodecProfile, ColumnChoice, ColumnPlan, FrameConfig, FramePlan, SampleStats};
-pub use error::{ErrorContext, ErrorCode, ErrorLayer, SdkError};
+pub use codec::{
+    Codec, CodecProfile, ColumnChoice, ColumnPlan, FrameConfig, FramePlan, SampleStats,
+};
+pub use error::{ErrorCode, ErrorContext, ErrorLayer, SdkError};
 pub use frame::{
     FrameHeader, FrameType, PayloadPrefix, FRAME_HEADER_LEN, MAGIC_BYTES, PAYLOAD_PREFIX_LEN,
     PROTOCOL_VERSION,

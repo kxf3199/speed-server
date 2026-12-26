@@ -8,10 +8,16 @@ import { go } from '../router';
 import { session, toast } from '../store';
 import type { UserDetail, UserRow } from '../types';
 import { actionLabel, fmtDT, roleClass, ROLE_TEXT, statusClass, STATUS_TEXT } from '../ui';
+import {
+  isNearEnd,
+  VIRTUAL_MAX,
+  VIRTUAL_PAGE_SIZE,
+  VIRTUAL_ROW_HEIGHT,
+  VIRTUAL_VIEWPORT,
+  virtualWindow,
+} from '../virtual';
 
 const PAGE_SIZE = 25;
-const VIRTUAL_PAGE_SIZE = 200;
-const VIRTUAL_MAX = 5000;
 
 const filters = reactive({ q: '', status: '', role: '', range: '' });
 const page = ref(1);
@@ -58,10 +64,10 @@ const allChecked = computed(() => {
   const source = mode.value === 'page' ? rows.value : vRows.value;
   return source.length > 0 && source.every((user) => selectedIds.value.includes(user.id));
 });
-const visibleStart = computed(() => Math.max(0, Math.floor(vScrollTop.value / 50) - 5));
+const visibleStart = computed(() => virtualWindow(vScrollTop.value, vRows.value.length).start);
 const visibleRows = computed(() => {
-  const count = Math.ceil(520 / 50) + 10;
-  return vRows.value.slice(visibleStart.value, visibleStart.value + count);
+  const window = virtualWindow(vScrollTop.value, vRows.value.length);
+  return vRows.value.slice(window.start, window.start + window.count);
 });
 const modalTitle = computed(() => {
   switch (modal.type) {
@@ -207,7 +213,7 @@ function changePage(next: number): void {
 function onVirtualScroll(event: Event): void {
   const el = event.target as HTMLElement;
   vScrollTop.value = el.scrollTop;
-  if (el.scrollTop + el.clientHeight >= vRows.value.length * 50 - 200) {
+  if (isNearEnd(el.scrollTop, el.clientHeight, vRows.value.length)) {
     void loadMoreVirtual();
   }
 }
@@ -544,8 +550,8 @@ const drawerIsSelf = computed(() => drawer.value?.id === session.user?.id);
         <div v-if="canWrite"><input class="cb" type="checkbox" aria-label="全选已加载" :checked="allChecked" @change="toggleAll" /></div>
         <div>用户</div><div>状态</div><div>角色</div><div>注册时间</div><div>最近登录</div><div>操作</div>
       </div>
-      <div ref="vtScroll" class="vt-scroll" :style="{ height: `${Math.min(520, Math.max(200, vRows.length * 50))}px` }" @scroll="onVirtualScroll">
-        <div class="vt-space" :style="{ height: `${vRows.length * 50}px` }">
+      <div ref="vtScroll" class="vt-scroll" :style="{ height: `${Math.min(VIRTUAL_VIEWPORT, Math.max(200, vRows.length * VIRTUAL_ROW_HEIGHT))}px` }" @scroll="onVirtualScroll">
+        <div class="vt-space" :style="{ height: `${vRows.length * VIRTUAL_ROW_HEIGHT}px` }">
           <UserTableRow
             v-for="(user, index) in visibleRows"
             :key="user.id"
@@ -553,7 +559,7 @@ const drawerIsSelf = computed(() => drawer.value?.id === session.user?.id);
             :can-write="canWrite"
             :checked="selectedIds.includes(user.id)"
             virtual
-            :top="(visibleStart + index) * 50"
+            :top="(visibleStart + index) * VIRTUAL_ROW_HEIGHT"
             @toggle="toggleSelect"
             @open="openDrawer"
           />

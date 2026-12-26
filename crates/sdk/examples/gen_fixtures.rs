@@ -11,10 +11,10 @@ use std::sync::Arc;
 use arrow::array::{ArrayRef, Float64Array, Int32Array, StringArray};
 use arrow::datatypes::{DataType, Field, Schema};
 use arrow::record_batch::RecordBatch;
+use speed_stream::SchemaHandle;
 use speedteam_protocol::{
     build_codec_schema, encode_data_frame, encode_schema_frame, plan_profile, ProfileConfig,
 };
-use speed_stream::SchemaHandle;
 
 fn fixture_batch() -> (RecordBatch, SchemaHandle, speedteam_protocol::CodecProfile) {
     let logical = Arc::new(Schema::new(vec![
@@ -48,8 +48,8 @@ fn main() {
     let (batch, schema, profile) = fixture_batch();
     let schema_frame = encode_schema_frame(schema.schema_message(), None, schema.schema_hash().0)
         .expect("schema frame");
-    let data_frame = encode_data_frame(&batch, &profile, schema.schema_hash().0, 0, 0)
-        .expect("data frame");
+    let data_frame =
+        encode_data_frame(&batch, &profile, schema.schema_hash().0, 0, 0).expect("data frame");
     let end_frame = speedteam_protocol::encode_end_frame(
         &speedteam_protocol::EndBody::new(6, 1, speedteam_protocol::EndReason::Complete),
         schema.schema_hash().0,

@@ -42,9 +42,8 @@ pub struct SchemaHandle {
 impl SchemaHandle {
     /// 解析流首下发的 Arrow IPC schema message（SCHEMA 载荷中的 schema message 段）。
     pub fn from_ipc(bytes: &[u8]) -> Result<Self, SdkError> {
-        let schema = decode_schema_message(bytes).map_err(|error| {
-            SdkError::from_protocol(error, ErrorContext::default())
-        })?;
+        let schema = decode_schema_message(bytes)
+            .map_err(|error| SdkError::from_protocol(error, ErrorContext::default()))?;
         Self::from_schema_with_message(schema, bytes.to_vec())
     }
 
@@ -69,9 +68,7 @@ impl SchemaHandle {
             .map_err(|error| SdkError::from_protocol(error, context.clone()))?;
 
         let mut columns = Vec::with_capacity(schema.fields().len());
-        for (ordinal, (field, codec_id)) in
-            schema.fields().iter().zip(&codecs).enumerate()
-        {
+        for (ordinal, (field, codec_id)) in schema.fields().iter().zip(&codecs).enumerate() {
             let codec = Codec::from_id(*codec_id)?;
             let logical = logical_type(field)
                 .map_err(|error| SdkError::from_protocol(error, context.clone()))?;
@@ -143,8 +140,8 @@ mod tests {
         build_codec_schema, plan_profile, ProfileConfig, CODEC_PROFILE_VERSION,
     };
 
-    use crate::error::ErrorCode;
     use super::*;
+    use crate::error::ErrorCode;
 
     fn sample_schema() -> SchemaRef {
         Arc::new(Schema::new(vec![
@@ -174,7 +171,10 @@ mod tests {
 
         assert_eq!(handle.schema_version(), 1);
         assert_eq!(handle.codec_profile_version(), CODEC_PROFILE_VERSION);
-        assert_eq!(handle.schema_hash(), speedteam_protocol::schema_hash(&message));
+        assert_eq!(
+            handle.schema_hash(),
+            speedteam_protocol::schema_hash(&message)
+        );
         assert_eq!(handle.schema_message(), message.as_slice());
 
         let columns = handle.columns();

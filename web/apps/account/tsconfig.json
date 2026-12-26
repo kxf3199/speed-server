@@ -14,5 +14,5 @@
     "verbatimModuleSyntax": true,
     "jsx": "preserve"
   },
-  "include": ["src", "env.d.ts", "vite.config.ts"]
+  "include": ["src", "test", "env.d.ts", "vite.config.ts"]
 }

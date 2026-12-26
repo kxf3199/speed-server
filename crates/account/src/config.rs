@@ -2,6 +2,9 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::time::Duration;
+
+use crate::object_store::{LockMode, S3Config};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MailMode {
@@ -34,25 +37,51 @@ pub struct SmtpConfig {
 }
 
 #[derive(Debug, Clone)]
+pub enum ArchiveStoreConfig {
+    File { dir: PathBuf },
+    S3(S3Config),
+}
+
+#[derive(Debug, Clone)]
+pub struct ArchiveSettings {
+    pub store: Option<ArchiveStoreConfig>,
+    /// 在线保留天数（AC-32：满 180 天的月分区才可归档/下线）。
+    pub retention_days: i64,
+    /// 归档总保留天数（默认 2 年），用于 Object Lock 到期时间。
+    pub total_retention_days: i64,
+    pub lock_mode: LockMode,
+}
+
+#[derive(Debug, Clone)]
 pub struct Config {
     pub bind: SocketAddr,
     pub database_url: String,
+    /// 维护连接（归档/删档/DETACH 分区），缺省时复用 DATABASE_URL。
+    pub maintenance_database_url: Option<String>,
     pub app_env: String,
     pub app_origins: Vec<String>,
     pub public_base_url: String,
     pub mail_mode: MailMode,
     pub outbox_dir: PathBuf,
     pub export_dir: PathBuf,
+    pub export_timeout: Duration,
     pub smtp: Option<SmtpConfig>,
     pub mail_whitelist: Vec<String>,
     pub audit_hmac_key: Vec<u8>,
+    pub archive: ArchiveSettings,
+    /// 每日 Merkle 锚点进程内调度（生产默认开启，测试/开发默认关闭）。
+    pub anchor_scheduler: bool,
 }
 
 const DEFAULT_BIND: &str = "127.0.0.1:18090";
 const DEFAULT_PUBLIC_BASE_URL: &str = "http://localhost:5174";
 const DEFAULT_OUTBOX: &str = "var/mail-outbox";
 const DEFAULT_EXPORT_DIR: &str = "var/exports";
+const DEFAULT_ARCHIVE_DIR: &str = "var/archive-objects";
 const DEV_HMAC_KEY: &str = "dev-only-audit-hmac-key-change-me";
+pub const DEFAULT_EXPORT_TIMEOUT_SECS: u64 = 30;
+pub const DEFAULT_RETENTION_DAYS: i64 = 180;
+pub const DEFAULT_TOTAL_RETENTION_DAYS: i64 = 730;
 
 impl Config {
     pub fn from_env() -> Result<Self, ConfigError> {
@@ -175,18 +204,60 @@ impl Config {
             }
         };
 
+        let export_timeout_secs = match lookup("EXPORT_TIMEOUT_SECS") {
+            Some(raw) => raw.parse::<u64>().map_err(|_| ConfigError::Invalid {
+                key: "EXPORT_TIMEOUT_SECS",
+                value: raw.clone(),
+                expected: "0..=300",
+            })?,
+            None => DEFAULT_EXPORT_TIMEOUT_SECS,
+        };
+        if export_timeout_secs > 300 {
+            return Err(ConfigError::Invalid {
+                key: "EXPORT_TIMEOUT_SECS",
+                value: export_timeout_secs.to_string(),
+                expected: "0..=300",
+            });
+        }
+
+        let archive = load_archive_settings(|key| lookup(key))?;
+
+        let anchor_scheduler = match lookup("AUDIT_ANCHOR_SCHEDULER")
+            .map(|v| v.to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("on" | "true" | "1") => true,
+            Some("off" | "false" | "0") => false,
+            Some(other) => {
+                return Err(ConfigError::Invalid {
+                    key: "AUDIT_ANCHOR_SCHEDULER",
+                    value: other.into(),
+                    expected: "on|off",
+                })
+            }
+            None => production,
+        };
+
+        if production && archive.store.is_none() {
+            tracing::warn!("未配置 ARCHIVE_STORE，生产环境请为审计归档与锚点对象存储进行配置");
+        }
+
         Ok(Self {
             bind,
             database_url,
+            maintenance_database_url: lookup("MAINT_DATABASE_URL").filter(|v| !v.is_empty()),
             app_env,
             app_origins,
             public_base_url,
             mail_mode,
             outbox_dir,
             export_dir,
+            export_timeout: Duration::from_secs(export_timeout_secs),
             smtp,
             mail_whitelist,
             audit_hmac_key,
+            archive,
+            anchor_scheduler,
         })
     }
 
@@ -194,8 +265,104 @@ impl Config {
         self.app_env.eq_ignore_ascii_case("production")
     }
 
+    /// 维护操作（归档、DETACH/DROP 月分区）必须使用独立的高权限连接。
+    pub fn maintenance_url(&self) -> &str {
+        self.maintenance_database_url
+            .as_deref()
+            .unwrap_or(&self.database_url)
+    }
+
     pub fn dev_outbox_enabled(&self) -> bool {
         !self.is_production() && self.mail_mode == MailMode::Outbox
+    }
+}
+
+/// 归档相关配置可被服务端与 audit-cli 复用（CLI 不依赖邮件等其它必填项）。
+pub fn load_archive_settings(
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Result<ArchiveSettings, ConfigError> {
+    let retention_days = parse_days(
+        lookup("AUDIT_RETENTION_DAYS"),
+        DEFAULT_RETENTION_DAYS,
+        "AUDIT_RETENTION_DAYS",
+    )?;
+    let total_retention_days = parse_days(
+        lookup("AUDIT_TOTAL_RETENTION_DAYS"),
+        DEFAULT_TOTAL_RETENTION_DAYS,
+        "AUDIT_TOTAL_RETENTION_DAYS",
+    )?;
+
+    let lock_mode = match lookup("S3_LOCK_MODE")
+        .unwrap_or_else(|| "COMPLIANCE".into())
+        .to_ascii_uppercase()
+        .as_str()
+    {
+        "COMPLIANCE" => LockMode::Compliance,
+        "GOVERNANCE" => LockMode::Governance,
+        other => {
+            return Err(ConfigError::Invalid {
+                key: "S3_LOCK_MODE",
+                value: other.into(),
+                expected: "COMPLIANCE|GOVERNANCE",
+            })
+        }
+    };
+
+    let store = match lookup("ARCHIVE_STORE").map(|v| v.to_ascii_lowercase()) {
+        None => None,
+        Some(ref v) if v.is_empty() => None,
+        Some(ref v) if v == "file" => Some(ArchiveStoreConfig::File {
+            dir: lookup("ARCHIVE_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(DEFAULT_ARCHIVE_DIR)),
+        }),
+        Some(ref v) if v == "s3" => {
+            let endpoint = lookup("S3_ENDPOINT").ok_or(ConfigError::Missing("S3_ENDPOINT"))?;
+            let bucket = lookup("S3_BUCKET").ok_or(ConfigError::Missing("S3_BUCKET"))?;
+            let access_key =
+                lookup("S3_ACCESS_KEY").ok_or(ConfigError::Missing("S3_ACCESS_KEY"))?;
+            let secret_key =
+                lookup("S3_SECRET_KEY").ok_or(ConfigError::Missing("S3_SECRET_KEY"))?;
+            Some(ArchiveStoreConfig::S3(S3Config {
+                endpoint,
+                region: lookup("S3_REGION").unwrap_or_else(|| "us-east-1".into()),
+                bucket,
+                access_key,
+                secret_key,
+                session_token: lookup("S3_SESSION_TOKEN").filter(|v| !v.is_empty()),
+                force_path_style: lookup("S3_FORCE_PATH_STYLE")
+                    .map(|v| !matches!(v.as_str(), "0" | "false" | "no"))
+                    .unwrap_or(true),
+            }))
+        }
+        Some(v) => {
+            return Err(ConfigError::Invalid {
+                key: "ARCHIVE_STORE",
+                value: v,
+                expected: "file|s3",
+            })
+        }
+    };
+
+    Ok(ArchiveSettings {
+        store,
+        retention_days,
+        total_retention_days,
+        lock_mode,
+    })
+}
+
+fn parse_days(raw: Option<String>, default: i64, key: &'static str) -> Result<i64, ConfigError> {
+    match raw {
+        None => Ok(default),
+        Some(value) => match value.parse::<i64>() {
+            Ok(days) if (1..=3650).contains(&days) => Ok(days),
+            _ => Err(ConfigError::Invalid {
+                key,
+                value,
+                expected: "1..=3650",
+            }),
+        },
     }
 }
 

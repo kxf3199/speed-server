@@ -1,7 +1,6 @@
 //! 导出：按筛选同步生成临时文件（0600、完成即删）后流式回传 CSV。
 
 use std::io::{Seek, Write};
-use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
@@ -18,7 +17,6 @@ use crate::routes::admin::ListFilters;
 use crate::AppState;
 
 pub const MAX_EXPORT_ROWS: i64 = 50_000;
-pub const EXPORT_TIMEOUT_SECS: u64 = 30;
 
 const ALLOWED_FIELDS: &[&str] = &[
     "id",
@@ -129,7 +127,7 @@ pub async fn export_users(
     }
 
     let result = tokio::time::timeout(
-        Duration::from_secs(EXPORT_TIMEOUT_SECS),
+        state.cfg.export_timeout,
         generate_csv(
             state,
             &selected,

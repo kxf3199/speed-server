@@ -392,7 +392,13 @@ impl SdkError {
 
 impl std::fmt::Display for SdkError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} ({}): {}", self.code.as_str(), self.layer.prefix(), self.detail)
+        write!(
+            f,
+            "{} ({}): {}",
+            self.code.as_str(),
+            self.layer.prefix(),
+            self.detail
+        )
     }
 }
 
@@ -405,10 +411,8 @@ mod tests {
     #[test]
     fn unknown_frame_type_from_protocol_is_scs_frame_003() {
         // 协议层解析到未知帧类型（reserved 之外的非法值）时，SDK 对外固定为 SCS-FRAME-003。
-        let error = SdkError::from_protocol(
-            ProtocolError::InvalidFrameType(9),
-            ErrorContext::default(),
-        );
+        let error =
+            SdkError::from_protocol(ProtocolError::InvalidFrameType(9), ErrorContext::default());
         assert_eq!(error.code, ErrorCode::FrameUnknownType);
         assert_eq!(error.code.as_str(), "SCS-FRAME-003");
     }
@@ -517,10 +521,8 @@ mod tests {
 
     #[test]
     fn protocol_errors_map_to_stable_codes() {
-        let error = SdkError::from_protocol(
-            ProtocolError::BadMagic(*b"XXXX"),
-            ErrorContext::default(),
-        );
+        let error =
+            SdkError::from_protocol(ProtocolError::BadMagic(*b"XXXX"), ErrorContext::default());
         assert_eq!(error.code, ErrorCode::FrameBadMagic);
         assert!(!error.retryable);
 
@@ -544,7 +546,10 @@ mod tests {
         assert_eq!(shutdown.code, ErrorCode::ServerShutdown);
         assert_eq!(shutdown.code.as_str(), "SCS-SRV-002");
         assert!(!shutdown.retryable);
-        assert!(shutdown.detail.contains("server restarting"), "服务端 message 进 detail");
+        assert!(
+            shutdown.detail.contains("server restarting"),
+            "服务端 message 进 detail"
+        );
 
         let read = SdkError::from_wire(WireErrorCode::DatasetReadError, "parquet io");
         assert_eq!(read.code, ErrorCode::ServerDatasetRead);

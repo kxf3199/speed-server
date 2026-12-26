@@ -195,7 +195,11 @@ mod tests {
             assert_eq!(CodecId::try_from_wire(codec.as_u8()).unwrap(), codec);
         }
         assert_eq!(CodecId::from_u8(0), None);
-        assert_eq!(CodecId::from_u8(4), None, "rle 是保留值，不得解为可用 codec");
+        assert_eq!(
+            CodecId::from_u8(4),
+            None,
+            "rle 是保留值，不得解为可用 codec"
+        );
         assert_eq!(CodecId::from_u8(5), None);
     }
 

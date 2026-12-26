@@ -5,11 +5,13 @@ use std::sync::Arc;
 use arrow::array::{ArrayRef, Float64Array, Int32Array, StringArray};
 use arrow::datatypes::{DataType, Field, Schema};
 use arrow::record_batch::RecordBatch;
+use speed_stream::{
+    FrameHeader, PayloadPrefix, SchemaHandle, FRAME_HEADER_LEN, PAYLOAD_PREFIX_LEN,
+};
 use speedteam_protocol::{
     build_codec_schema, decode_payload, decode_schema_body, encode_schema_message, plan_profile,
     FrameDecoder, FrameType, ProfileConfig,
 };
-use speed_stream::{FrameHeader, PayloadPrefix, SchemaHandle, FRAME_HEADER_LEN, PAYLOAD_PREFIX_LEN};
 
 fn fixture_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -37,11 +39,7 @@ fn fixture_batch() -> (RecordBatch, SchemaHandle, speedteam_protocol::CodecProfi
     .unwrap();
     let profile = plan_profile(&batch, &ProfileConfig::default());
     let physical = build_codec_schema(&logical, 1, &profile).unwrap();
-    (
-        batch,
-        SchemaHandle::from_schema(physical).unwrap(),
-        profile,
-    )
+    (batch, SchemaHandle::from_schema(physical).unwrap(), profile)
 }
 
 #[test]
@@ -62,9 +60,7 @@ fn golden_payload_prefix_is_eight_plus_four_bytes() {
     let bytes = prefix.encode();
     assert_eq!(
         bytes,
-        [
-            0x3e, 0x38, 0x8c, 0xf0, 0xf2, 0x4e, 0xe9, 0x81, 0xd2, 0x04, 0x00, 0x00
-        ]
+        [0x3e, 0x38, 0x8c, 0xf0, 0xf2, 0x4e, 0xe9, 0x81, 0xd2, 0x04, 0x00, 0x00]
     );
 }
 
@@ -77,14 +73,9 @@ fn golden_schema_hash_and_frames_match_fixtures() {
         schema.schema_hash().0,
     )
     .unwrap();
-    let data_frame = speedteam_protocol::encode_data_frame(
-        &batch,
-        &profile,
-        schema.schema_hash().0,
-        0,
-        0,
-    )
-    .unwrap();
+    let data_frame =
+        speedteam_protocol::encode_data_frame(&batch, &profile, schema.schema_hash().0, 0, 0)
+            .unwrap();
 
     let dir = fixture_dir();
     let expected_schema = std::fs::read(dir.join("golden_schema_frame.bin"))

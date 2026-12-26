@@ -7,11 +7,11 @@ use std::sync::Arc;
 use arrow::array::{ArrayRef, Int32Array, StringArray};
 use arrow::datatypes::{DataType, Field, Schema};
 use arrow::record_batch::RecordBatch;
-use speedteam_protocol::{
-    build_codec_schema, decode_data_payload, decode_payload, plan_profile, EndReason,
-    FrameDecoder, FrameType, ProfileConfig,
-};
 use speed_stream::{SchemaHandle, StreamConfig, StreamWriter};
+use speedteam_protocol::{
+    build_codec_schema, decode_data_payload, decode_payload, plan_profile, EndReason, FrameDecoder,
+    FrameType, ProfileConfig,
+};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -23,16 +23,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         logical.clone(),
         vec![
             Arc::new(Int32Array::from_iter_values(0..1_200)) as ArrayRef,
-            Arc::new(StringArray::from_iter_values(
-                (0..1_200).map(|i| if i % 2 == 0 { "cn-east" } else { "us-west" }),
-            )) as ArrayRef,
+            Arc::new(StringArray::from_iter_values((0..1_200).map(|i| {
+                if i % 2 == 0 {
+                    "cn-east"
+                } else {
+                    "us-west"
+                }
+            }))) as ArrayRef,
         ],
     )?;
     let profile = plan_profile(&batch, &ProfileConfig::default());
     let physical = build_codec_schema(&logical, 1, &profile)?;
     let schema = SchemaHandle::from_schema(physical)?;
 
-    let mut writer = StreamWriter::new(Vec::new(), schema, StreamConfig::default(), profile).await?;
+    let mut writer =
+        StreamWriter::new(Vec::new(), schema, StreamConfig::default(), profile).await?;
     writer.write_schema().await?;
     let first = writer.write_batch(&batch.slice(0, 1_000)).await?;
     let second = writer.write_batch(&batch.slice(1_000, 200)).await?;
@@ -56,11 +61,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             Some(FrameType::Data) => {
                 let (_, body) = decode_payload(&raw.payload)?;
                 let decoded_schema = speedteam_protocol::decode_schema_message(&schema_message)?;
-                data_batches.push(decode_data_payload(&body, &schema_message, &decoded_schema)?);
+                data_batches.push(decode_data_payload(
+                    &body,
+                    &schema_message,
+                    &decoded_schema,
+                )?);
             }
             Some(FrameType::End) => {
                 let (_, body) = decode_payload(&raw.payload)?;
-                end = Some(serde_json::from_slice::<speedteam_protocol::EndBody>(&body)?);
+                end = Some(serde_json::from_slice::<speedteam_protocol::EndBody>(
+                    &body,
+                )?);
             }
             _ => {}
         }

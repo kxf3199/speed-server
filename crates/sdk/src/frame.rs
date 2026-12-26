@@ -73,11 +73,7 @@ pub struct FrameHeader {
 }
 
 impl FrameHeader {
-    pub const fn new(
-        frame_type: FrameType,
-        payload_len: u32,
-        crc32: u32,
-    ) -> Self {
+    pub const fn new(frame_type: FrameType, payload_len: u32, crc32: u32) -> Self {
         Self {
             magic: MAGIC_BYTES,
             version: PROTOCOL_VERSION,
@@ -126,9 +122,8 @@ impl FrameHeader {
             payload_len: self.payload_len,
             crc32: self.crc32,
         };
-        wire.encode_into(out).map_err(|error| {
-            SdkError::from_protocol(error, ErrorContext::default())
-        })
+        wire.encode_into(out)
+            .map_err(|error| SdkError::from_protocol(error, ErrorContext::default()))
     }
 
     /// 从缓冲区前 36 字节解码（校验 magic / version / type=0 / 载荷上限）。
@@ -138,7 +133,10 @@ impl FrameHeader {
         let frame_type = FrameType::from_u16(wire.frame_type).ok_or_else(|| {
             SdkError::new(
                 ErrorCode::FrameUnknownType,
-                format!("reserved frame type {} (>= 6 is skippable)", wire.frame_type),
+                format!(
+                    "reserved frame type {} (>= 6 is skippable)",
+                    wire.frame_type
+                ),
             )
         })?;
         Ok(Self {
@@ -164,9 +162,7 @@ impl FrameHeader {
                     self.payload_len
                 ),
             )
-            .with_context(
-                ErrorContext::default().with_frame(self.frame_index, self.row_offset),
-            ));
+            .with_context(ErrorContext::default().with_frame(self.frame_index, self.row_offset)));
         }
         let actual = crc32(payload);
         if actual != self.crc32 {
@@ -174,9 +170,7 @@ impl FrameHeader {
                 ErrorCode::FrameChecksumMismatch,
                 format!("crc32 {actual:#010x} != header {:#010x}", self.crc32),
             )
-            .with_context(
-                ErrorContext::default().with_frame(self.frame_index, self.row_offset),
-            ));
+            .with_context(ErrorContext::default().with_frame(self.frame_index, self.row_offset)));
         }
         Ok(())
     }
@@ -202,9 +196,7 @@ impl FrameHeader {
             .map_err(|error| SdkError::from_protocol(error, ErrorContext::default()))?;
         Ok(match wire.classify() {
             FrameClass::Unknown(raw) => WireFrameClass::Reserved(raw),
-            FrameClass::Known(_) => {
-                WireFrameClass::Known(Self::decode(bytes)?)
-            }
+            FrameClass::Known(_) => WireFrameClass::Known(Self::decode(bytes)?),
         })
     }
 }
@@ -265,7 +257,13 @@ mod tests {
 
     #[test]
     fn header_encodes_little_endian_and_strm_magic() {
-        let header = FrameHeader::data(0x0102_0304_0506_0708, 0x1112_1314_1516_1718, 1_000, 0x102, 0x4142_4344);
+        let header = FrameHeader::data(
+            0x0102_0304_0506_0708,
+            0x1112_1314_1516_1718,
+            1_000,
+            0x102,
+            0x4142_4344,
+        );
         let mut out = [0u8; FRAME_HEADER_LEN];
         header.encode(&mut out).unwrap();
         assert_eq!(&out[0..4], b"STRM");
@@ -279,7 +277,9 @@ mod tests {
     #[test]
     fn magic_is_compared_bytewise() {
         let mut out = [0u8; FRAME_HEADER_LEN];
-        FrameHeader::new(FrameType::End, 0, 0).encode(&mut out).unwrap();
+        FrameHeader::new(FrameType::End, 0, 0)
+            .encode(&mut out)
+            .unwrap();
         out[..4].copy_from_slice(&[0x4D, 0x52, 0x54, 0x53]);
         assert_eq!(
             FrameHeader::decode(&out).unwrap_err().code,
@@ -288,7 +288,10 @@ mod tests {
 
         let mut bad = FrameHeader::new(FrameType::End, 0, 0);
         bad.magic = *b"SPST";
-        assert_eq!(bad.encode(&mut out).unwrap_err().code, ErrorCode::FrameBadMagic);
+        assert_eq!(
+            bad.encode(&mut out).unwrap_err().code,
+            ErrorCode::FrameBadMagic
+        );
     }
 
     #[test]

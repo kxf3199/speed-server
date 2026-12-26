@@ -111,7 +111,9 @@ crates/account/
 │   ├── config.rs                   # 环境变量与生产 outbox 启动失败
 │   ├── security.rs                 # Argon2id(32MiB,t=3,p=1)、32B 令牌、密码规则
 │   ├── mail.rs                     # Mailer 抽象（outbox / SMTP / 白名单）
-│   ├── audit.rs                    # 哈希链、Merkle 根、HMAC、verify
+│   ├── audit.rs                    # 哈希链、Merkle 根、HMAC、verify（可跨归档分区）
+│   ├── archive.rs                  # 月分区归档/manifest/Object Lock/下线、每日锚点调度
+│   ├── object_store.rs             # S3 兼容（SigV4+Object Lock）与本地文件存储抽象
 │   ├── export.rs                   # 同步临时文件 + 流式 CSV（≤5 万行 / 30s）
 │   ├── seed.rs                     # 演示账号与 mock 用户
 │   ├── routes/                     # auth / me / admin / dev
@@ -160,7 +162,9 @@ pnpm --filter @speedteam/account-web build
 
 测试覆盖：outbox 取信激活、锁定后正确密码仍被拒（含不存在邮箱同文案）、重置后旧会话失效、
 运营写操作 403、最后管理员保护、会话上限/空闲、Origin、Argon2 参数、审计哈希链与
-`audit-cli verify`、导出 BOM/50k 上限、忘记密码双维度限流。
+`audit-cli verify`、导出 BOM/50k 上限、忘记密码双维度限流；v1.1 新增：
+导出 30 s 超时 504 与失败审计、客户端断开后临时文件清理、存在/不存在邮箱登录 P95 差 < 100 ms、
+归档 + Object Lock + 月分区下线后 `audit verify`（链 + Merkle 锚点）仍通过、每日锚点任务幂等。
 
 ### 审计校验 CLI
 
@@ -169,24 +173,77 @@ DATABASE_URL=postgres://speedteam:speedteam@127.0.0.1:55432/speedteam \
 AUDIT_HMAC_KEY=dev-only-audit-hmac-key-change-me \
 cargo run -p speedteam-account --bin audit-cli -- verify
 
-# 生成某个 UTC 日期的 Merkle 根 + HMAC 锚点（默认昨天）
+# 深度校验：下载归档 NDJSON，逐条重算哈希链；归档日期的 Merkle 根从对象存储重算
+ARCHIVE_STORE=file ARCHIVE_DIR=var/archive-objects \
+cargo run -p speedteam-account --bin audit-cli -- verify --deep --json
+
+# 生成某个 UTC 日期的 Merkle 根 + HMAC 锚点（默认昨天，同时上传锚点对象）
 cargo run -p speedteam-account --bin audit-cli -- anchor --date 2026-12-26
 ```
 
 审计表按 `occurred_at` 月分区，应用账号对 `audit_log` 仅 `INSERT/SELECT`（见
 `deploy/account/00-roles.sql`）；`audit_chain_head` 负责 `FOR UPDATE` 分配 seq。
 
+### 审计归档与分区下线（AC-32）
+
+归档把满足「在线满 180 天」的整月分区导出为 NDJSON（每行一条审计 JSON），同时生成
+manifest（格式、seq 区间、行数、`sha256`、字节数、保留到期时间），上传到对象存储并开启
+Object Lock（默认 `COMPLIANCE`，保留 2 年）；校验对象大小与哈希后才写入 `audit_archive`
+台账，随后才允许 `DETACH PARTITION` + `DROP TABLE`。
+
+```bash
+export MAINT_DATABASE_URL=postgres://speedteam_maint:...@127.0.0.1:55432/speedteam
+export ARCHIVE_STORE=s3   # 或 file（本地演示/测试）
+export S3_ENDPOINT=... S3_REGION=... S3_BUCKET=... S3_ACCESS_KEY=... S3_SECRET_KEY=...
+
+# 1) 创建桶并开启 Object Lock（已存在则忽略）
+cargo run -p speedteam-account --bin audit-cli -- storage-init
+
+# 2) 归档指定月；--drop 表示归档校验通过后立即下线该月分区
+cargo run -p speedteam-account --bin audit-cli -- archive --month 2026-05 --drop
+
+# 或扫描所有满足 180 天的月分区
+cargo run -p speedteam-account --bin audit-cli -- archive --all-eligible --drop
+
+# 3) 仅下线（要求已有归档台账且行数/最大 seq 与归档时一致；先 --dry-run 演练）
+cargo run -p speedteam-account --bin audit-cli -- prune --dry-run
+cargo run -p speedteam-account --bin audit-cli -- prune
+```
+
+- **权限**：`deploy/account/00-roles.sql` 创建 `speedteam_app`（审计仅 `INSERT/SELECT`）与
+  `speedteam_maint`（审计表/分区属主，供归档与 DDL）。`MAINT_DATABASE_URL` 未设置时 CLI 回退
+  `DATABASE_URL` 并打印告警，生产必须使用维护角色。
+- **策略**：`AUDIT_RETENTION_DAYS=180` 控制在线期；`AUDIT_TOTAL_RETENTION_DAYS=730` 控制
+  Object Lock 保留期。归档后 `audit verify` 用台账中的 seq 区间与 `prev_hash/last_hash` 跨越
+  已下线分区，锚点日期的 Merkle 根在有归档时从对象存储重算。
+- **失败处理**：任一步失败（导出、上传、对象校验、台账写入）都不会删分区；可重复执行，
+  已归档月幂等跳过；对象内容不一致且处于保留期时拒绝覆盖。
+
+### 每日 Merkle 锚点调度
+
+- 生产默认 `AUDIT_ANCHOR_SCHEDULER=on`：服务进程启动即补跑「昨天」的锚点，之后每小时重试；
+  锚点写入 `audit_anchor`（`ON CONFLICT` 幂等），对象写 `audit/anchors/YYYY-MM-DD.json`
+  （内容一致则跳过）。失败只记录 `tracing::error`，下一轮自动重试，不影响在线请求。
+- 关闭进程内调度时设 `AUDIT_ANCHOR_SCHEDULER=off`，用 cron 兜底：
+  `10 1 * * * cd /srv/speedteam && DATABASE_URL=... AUDIT_HMAC_KEY=... ARCHIVE_STORE=... /usr/local/bin/audit-cli anchor >> var/anchor.log 2>&1`
+  （锚点命令本身幂等，可安全重复执行）。
+
 ### 关键环境变量
 
 | 变量 | 默认 / 说明 |
 | --- | --- |
 | `DATABASE_URL` | 必填 |
+| `MAINT_DATABASE_URL` | 归档/删档维护连接（独立角色）；缺省复用 `DATABASE_URL` |
 | `ACCOUNT_BIND` | `127.0.0.1:18090` |
 | `PUBLIC_BASE_URL` | `http://localhost:5174`，邮件链接前缀 |
 | `APP_ORIGINS` | 写操作 Origin 白名单，逗号分隔 |
 | `AUDIT_HMAC_KEY` | 生产必填；开发缺省时使用内置开发键并告警 |
 | `MAIL_MODE` | `outbox`（非生产默认）/ `whitelist` / `smtp`；生产 outbox 启动失败 |
 | `MAIL_OUTBOX_DIR` / `EXPORT_DIR` | `var/mail-outbox` / `var/exports` |
+| `EXPORT_TIMEOUT_SECS` | 导出生成上限，默认 30；超时 504 |
+| `AUDIT_RETENTION_DAYS` / `AUDIT_TOTAL_RETENTION_DAYS` | 180 / 730 |
+| `AUDIT_ANCHOR_SCHEDULER` | 生产默认 `on`，测试/开发默认 `off` |
+| `ARCHIVE_STORE` | `file` / `s3`；`file` 用 `ARCHIVE_DIR`，`s3` 用 `S3_*` |
 | `APP_ENV=production` | 必须 `MAIL_MODE=smtp` 且配置 SMTP |
 
 ## 已实现（M1 + M2 + M3）

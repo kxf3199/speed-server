@@ -99,7 +99,10 @@ pub type FramesFuture<'a> =
     Pin<Box<dyn Future<Output = Result<FramesHttpResponse, SdkError>> + Send + 'a>>;
 
 /// 分页拉取：构造请求 → 调注入传输 → 解析响应帧。
-pub async fn fetch_frames<F, Fut>(request: FramesRequest, transport: F) -> Result<FrameStream, SdkError>
+pub async fn fetch_frames<F, Fut>(
+    request: FramesRequest,
+    transport: F,
+) -> Result<FrameStream, SdkError>
 where
     F: FnOnce(FramesHttpRequest) -> Fut,
     Fut: Future<Output = Result<FramesHttpResponse, SdkError>>,
@@ -182,9 +185,7 @@ impl FramesRetrier {
                             ErrorCode::NetHttpStatus,
                             format!("HTTP {}", response.status),
                         )
-                        .with_context(
-                            ErrorContext::default().with_http_status(response.status),
-                        ))
+                        .with_context(ErrorContext::default().with_http_status(response.status)))
                     }
                 }
                 Err(error) => Err(error),
@@ -264,7 +265,9 @@ pub fn parse_frames_response(
             Some(FrameType::Schema) => {
                 schema_frames += 1;
                 if schema_frames > 1 {
-                    return Err(protocol_order("more than one SCHEMA frame in /frames response"));
+                    return Err(protocol_order(
+                        "more than one SCHEMA frame in /frames response",
+                    ));
                 }
                 let (_, body) = decode_payload(&raw.payload).map_err(map_protocol)?;
                 let schema_body = decode_schema_body(&body).map_err(map_protocol)?;
@@ -304,10 +307,10 @@ pub fn parse_frames_response(
                                 prefix.schema_hash, cached.0
                             ),
                         )
-                        .with_context(ErrorContext::default().with_frame(
-                            raw.header.frame_index,
-                            raw.header.row_offset,
-                        )));
+                        .with_context(
+                            ErrorContext::default()
+                                .with_frame(raw.header.frame_index, raw.header.row_offset),
+                        ));
                     }
                 }
                 stream.frames.push(WireFrame {
@@ -325,7 +328,9 @@ pub fn parse_frames_response(
             Some(FrameType::End) => {
                 end_frames += 1;
                 if end_frames > 1 {
-                    return Err(protocol_order("more than one END frame in /frames response"));
+                    return Err(protocol_order(
+                        "more than one END frame in /frames response",
+                    ));
                 }
                 let (_, body) = decode_payload(&raw.payload).map_err(map_protocol)?;
                 let end: EndBody = serde_json::from_slice(&body).map_err(|error| {
@@ -471,8 +476,8 @@ mod tests {
     use arrow::datatypes::{DataType, Field, Schema};
     use arrow::record_batch::RecordBatch;
     use speedteam_protocol::{
-        build_codec_schema, encode_data_frame, encode_end_frame, encode_schema_frame,
-        plan_profile, ProfileConfig,
+        build_codec_schema, encode_data_frame, encode_end_frame, encode_schema_frame, plan_profile,
+        ProfileConfig,
     };
     use std::sync::Arc;
 
@@ -743,7 +748,10 @@ mod tests {
                     async move {
                         let attempt = counter.fetch_add(1, Ordering::SeqCst) + 1;
                         if attempt == 1 {
-                            Err(SdkError::new(ErrorCode::NetStreamClosed, "connection reset"))
+                            Err(SdkError::new(
+                                ErrorCode::NetStreamClosed,
+                                "connection reset",
+                            ))
                         } else {
                             Ok(FramesHttpResponse {
                                 status: 200,
