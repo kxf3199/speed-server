@@ -1,0 +1,11 @@
+To: smoke@example.com
+From: speedteam <no-reply@mail.speedteam.dev>
+Subject: 激活你的 speedteam 账号
+Date: Sat, 26 Dec 2026 04:17:20 +0000
+Message-ID: <3f6a25bf-e861-4ef5-9dd7-3bdfb7f3df4e@speedteam.dev>
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+X-Speedteam-Kind: activate
+X-Speedteam-Link: http://localhost:5174/#/activate/c8f966e9895c7d399be16dff9b3e305aae97362d54374f36592742873249024d
+
+<p>欢迎加入 speedteam！</p><p>请在 24 小时内点击下方按钮激活账号：</p><p><a href="http://localhost:5174/#/activate/c8f966e9895c7d399be16dff9b3e305aae97362d54374f36592742873249024d" style="display:inline-block;background:#2f52d0;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none">激活账号</a></p><p>或复制链接到浏览器：http://localhost:5174/#/activate/c8f966e9895c7d399be16dff9b3e305aae97362d54374f36592742873249024d</p><p>激活链接 24 小时内有效且仅可使用一次；重新发送会使旧链接失效。</p><p>如非本人操作，请忽略本邮件。</p>
