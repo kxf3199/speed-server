@@ -6,6 +6,7 @@ members = [
   "crates/bench",
   "crates/sdk",
   "crates/account",
+  "examples/sdk-minimal/server",
 ]
 resolver = "2"
 

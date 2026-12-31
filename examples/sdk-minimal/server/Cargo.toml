@@ -1,0 +1,18 @@
+[package]
+name = "sdk-minimal-server"
+description = "Speedteam SDK 最小示例服务端：/frames + /stream + 静态托管示例页面"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+arrow = { workspace = true }
+speed-stream = { path = "../../../crates/sdk" }
+speedteam-protocol = { path = "../../../crates/protocol" }
+
+axum = { workspace = true }
+async-stream = "0.3"
+serde = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "sync", "time", "fs"] }

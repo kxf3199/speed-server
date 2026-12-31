@@ -15,6 +15,22 @@ importers:
         specifier: ^5.6.3
         version: 5.9.3
 
+  examples/sdk-minimal/web:
+    dependencies:
+      '@speedteam/decode-worker':
+        specifier: workspace:*
+        version: link:../../../web/packages/decode-worker
+      '@speedteam/stream-client':
+        specifier: workspace:*
+        version: link:../../../web/packages/stream-client
+    devDependencies:
+      typescript:
+        specifier: ^5.6.3
+        version: 5.9.3
+      vite:
+        specifier: ^7.3.8
+        version: 7.3.8(@types/node@25.9.13)
+
   web/apps/account:
     dependencies:
       vue:
@@ -1116,6 +1132,18 @@ snapshots:
       tinyglobby: 0.2.17
     optionalDependencies:
       '@types/node': 22.20.8
+      fsevents: 2.3.3
+
+  vite@7.3.8(@types/node@25.9.13):
+    dependencies:
+      esbuild: 0.28.2
+      fdir: 6.5.0(picomatch@4.0.7)
+      picomatch: 4.0.7
+      postcss: 8.5.35
+      rollup: 4.71.1
+      tinyglobby: 0.2.17
+    optionalDependencies:
+      '@types/node': 25.9.13
       fsevents: 2.3.3
 
   vscode-jsonrpc@10.0.2: {}
