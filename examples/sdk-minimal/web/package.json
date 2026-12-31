@@ -1,0 +1,21 @@
+{
+  "name": "@speedteam-example/sdk-minimal-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Speedteam SDK 最小示例页面：原生 DOM 渲染 ColumnView（不含 UI 框架）",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@speedteam/decode-worker": "workspace:*",
+    "@speedteam/stream-client": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3",
+    "vite": "^7.3.8"
+  }
+}

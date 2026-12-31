@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Speedteam SDK 最小示例</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 16px 20px 40px;
+        font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+        color: #1f2328;
+      }
+      .banner {
+        margin-bottom: 16px;
+        padding: 6px 10px;
+        border: 1px solid #d4a72c;
+        background: #fff8c5;
+        color: #7d4e00;
+        font-size: 12px;
+        border-radius: 4px;
+      }
+      h1 {
+        font-size: 18px;
+        margin: 0 0 8px;
+      }
+      #status,
+      #meta {
+        margin: 0 0 8px;
+        color: #57606a;
+        font-size: 13px;
+      }
+      table {
+        border-collapse: collapse;
+        font-variant-numeric: tabular-nums;
+      }
+      th,
+      td {
+        border: 1px solid #d0d7de;
+        padding: 4px 10px;
+        text-align: left;
+        white-space: nowrap;
+      }
+      th {
+        background: #f6f8fa;
+        position: sticky;
+        top: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- 全站固定横幅：接口已冻结但未发布，只能按源码接入 -->
+    <div class="banner">接口冻结 v1.0.1 · 未发布（源码接入）</div>
+    <h1>Speedteam SDK 最小示例</h1>
+    <p id="status">正在连接 /stream…</p>
+    <p id="meta"></p>
+    <table>
+      <thead>
+        <tr id="head"></tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
